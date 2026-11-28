@@ -97,7 +97,8 @@ jobs:
             --mount "type=bind,src=$GITHUB_WORKSPACE/candidate,dst=/work" \
             --mount "type=bind,src=$GITHUB_WORKSPACE/control/automation,dst=/pipeline,readonly" \
             --workdir /work "$IMAGE" bash /pipeline/install-in-sandbox.sh
-          python3 control/automation/audit.py "$GITHUB_WORKSPACE/candidate/.community-ci/audit.jsonl" "$RUNNER_TEMP/community-audit.json"
+          python3 control/automation/audit.py "$GITHUB_WORKSPACE/candidate/.community-ci/audit.jsonl" \
+            "$RUNNER_TEMP/community-audit.json" "$GITHUB_WORKSPACE/candidate/.community-ci/audit.status"
           if [[ $(cat "$GITHUB_WORKSPACE/candidate/.community-ci/mode") == equivalent-probe ]]; then
             docker run --rm --network none --user "$(id -u):$(id -g)" --cap-drop ALL \
               --security-opt no-new-privileges --pids-limit 1024 --memory 6g --cpus 2 \

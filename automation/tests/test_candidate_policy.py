@@ -64,3 +64,24 @@ class CandidatePolicyTests(unittest.TestCase):
         (self.repo / 'scripts').symlink_to(self.repo)
         with self.assertRaisesRegex(ValueError, 'symlink'):
             finish_equivalent(self.repo)
+
+
+class AuditEvidenceTests(unittest.TestCase):
+    def test_missing_advisories_and_abnormal_exit_block_release(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder = Path(root)
+            report, result, status = (folder / name for name in ('audit', 'result', 'status'))
+            counts = dict.fromkeys(('info', 'low', 'moderate', 'high', 'critical'), 0)
+            counts['low'] = 1
+            summary = json.dumps({'type': 'auditSummary', 'data': {'vulnerabilities': counts}})
+            advisory = json.dumps({'type': 'auditAdvisory', 'data': {'advisory': {'severity': 'low'}}})
+            command = [sys.executable, str(Path(__file__).resolve().parents[1] / 'audit.py'),
+                       str(report), str(result), str(status)]
+            status.write_text('2')
+            report.write_text(summary)
+            self.assertNotEqual(subprocess.run(command, capture_output=True).returncode, 0)
+            report.write_text(advisory + '\n' + summary)
+            status.write_text('137')
+            self.assertNotEqual(subprocess.run(command, capture_output=True).returncode, 0)
+            status.write_text('2')
+            subprocess.run(command, capture_output=True, check=True)

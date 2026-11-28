@@ -202,13 +202,14 @@ class ArtifactTests(unittest.TestCase):
     def test_incomplete_or_critical_audit_blocks(self):
         script = Path(__file__).resolve().parents[1] / 'audit.py'
         with tempfile.TemporaryDirectory() as root:
-            data, out = Path(root) / 'audit', Path(root) / 'summary'
+            data, out, status = (Path(root) / name for name in ('audit', 'summary', 'status'))
+            status.write_text('0')
             data.write_text(json.dumps({'type': 'auditSummary', 'data': {'vulnerabilities': {'info': 0, 'low': 0, 'moderate': 0, 'high': 0, 'critical': 1}}}) + '\n')
-            self.assertNotEqual(subprocess.run([sys.executable, str(script), str(data), str(out)], capture_output=True).returncode, 0)
+            self.assertNotEqual(subprocess.run([sys.executable, str(script), str(data), str(out), str(status)], capture_output=True).returncode, 0)
             data.write_text(json.dumps({'type': 'error', 'data': 'network failed'}) + '\n')
-            self.assertNotEqual(subprocess.run([sys.executable, str(script), str(data), str(out)], capture_output=True).returncode, 0)
+            self.assertNotEqual(subprocess.run([sys.executable, str(script), str(data), str(out), str(status)], capture_output=True).returncode, 0)
             data.write_text(json.dumps({'type': 'auditSummary', 'data': {'vulnerabilities': {'info': 0, 'low': 0, 'moderate': 0, 'high': 0, 'critical': 0}}}) + '\n')
-            self.assertEqual(subprocess.run([sys.executable, str(script), str(data), str(out)], capture_output=True).returncode, 0)
+            self.assertEqual(subprocess.run([sys.executable, str(script), str(data), str(out), str(status)], capture_output=True).returncode, 0)
 
 
 if __name__ == '__main__': unittest.main()

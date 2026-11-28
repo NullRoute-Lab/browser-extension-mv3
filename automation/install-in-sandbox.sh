@@ -8,4 +8,6 @@ printf 'Yarn: '; yarn --version
 yarn install --frozen-lockfile --ignore-scripts --non-interactive
 # Yarn's exit code includes non-critical findings, so the trusted host-side
 # parser requires a complete report and enforces zero critical findings.
-yarn audit --json > .community-ci/audit.jsonl || true
+audit_status=0
+yarn audit --json > .community-ci/audit.jsonl || audit_status=$?
+printf '%s\n' "$audit_status" > .community-ci/audit.status
