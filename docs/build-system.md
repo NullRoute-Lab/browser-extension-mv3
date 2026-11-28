@@ -3,6 +3,8 @@
 What `yarn build` does, how webpack is configured, and how content scripts
 get generated at build time.
 
+For the NullRoute-Lab release pipeline and its credential-free location input, see [Community releases](community-releases.md). The commands below describe the upstream development build.
+
 ---
 
 ## TL;DR

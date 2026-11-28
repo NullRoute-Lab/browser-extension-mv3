@@ -46,9 +46,9 @@ observable from unzipping.
 
 ## `.env` handling
 
-`.env` is not tracked (it is in `.gitignore`). Create it locally with the
-fields listed in the [README](../README.md#environment-env). In CI,
-`.gitlab-ci.yml` writes it:
+`.env` is ignored by Git. Community release jobs create a temporary file with public production settings. See [Community releases](community-releases.md).
+
+For upstream development builds, see [build-time authentication](build-system.md#login-build-time-auth). The upstream GitLab jobs generate their own configuration.
 
 - The `test` job appends `NODE_ENV`, `API_URL`, `BACKUP_API_URL` (from the
   `$BACKUP_API_URL` CI variable), and the `TEST_USER_*` / `BUILD_USER_*`

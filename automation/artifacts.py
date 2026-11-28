@@ -10,7 +10,7 @@ import re
 import stat
 import sys
 import zipfile
-from common import BUILD_SUPPORT_COMMIT, LABEL, PERFORMANCE_COMMIT, ROOT, UBO_COMMIT, is_sha, patch_digest, version_ok
+from common import BUILD_RECIPE_REVISION, BUILD_SUPPORT_COMMIT, LABEL, PERFORMANCE_COMMIT, ROOT, UBO_COMMIT, controls_digest, is_sha, patch_digest, version_ok
 
 MAX_FILES = 20000
 MAX_FILE = 128 * 1024 * 1024
@@ -82,6 +82,13 @@ def policy_check(manifest, version, names):
                 raise ValueError('manifest permissions changed: ' + key)
         elif actual != value:
             raise ValueError('manifest policy changed: ' + key)
+    # A permission allowlist alone misses new static scripts, externally_connectable,
+    # manifest keys, extension pages and changes to filtering policy.
+    reviewed = json.loads((ROOT.parent / 'src/manifest.json').read_text())
+    descriptive = {'version', 'version_name', 'name', 'short_name', 'description'}
+    for key in (manifest.keys() | reviewed.keys()) - descriptive:
+        if key not in manifest or key not in reviewed or manifest[key] != reviewed[key]:
+            raise ValueError('manifest field needs review: ' + key)
     required = {'manifest.json', 'backgroundScripts.js', 'background.bundle.js', 'popup.html',
                 'offscreenHub.html', 'js/background.js', '_locales/en/messages.json', 'LICENSE-Windscribe.txt', 'LICENSE-uBOL.txt'}
     required.add(str(manifest.get('background', {}).get('service_worker', '')).lstrip('/'))
@@ -168,6 +175,8 @@ def metadata():
     if previous and not is_sha(previous):
         raise ValueError('invalid previous upstream SHA')
     data['previous_sha'] = previous
+    data['controls_digest'] = controls_digest()
+    data['build_recipe_revision'] = BUILD_RECIPE_REVISION
     data.update({'performance_commit': PERFORMANCE_COMMIT, 'build_support_commit': BUILD_SUPPORT_COMMIT,
                  'ubo_commit': UBO_COMMIT, 'classification': 'prerelease', 'notice': LABEL})
     return data
@@ -219,8 +228,36 @@ def package(source, out, location_path, audit_path):
 
 
 def changelog(data):
-    comparison = ('https://github.com/Windscribe/browser-extension-mv3/compare/' + data['previous_sha'] + '...' + data['upstream_sha']) if data.get('previous_sha') else 'Initial community release; no previous community build.'
-    return f'''# {LABEL}\n\nWindscribe {data['version']} community prerelease. This is not an official Windscribe distribution.\n\n- Official source: https://github.com/Windscribe/browser-extension-mv3/commit/{data['upstream_sha']}\n- Upstream changes: {comparison}\n- Redux performance patch: https://github.com/AmirInit/browser-extension-mv3/commit/{PERFORMANCE_COMMIT}\n- Authenticated location build tooling: https://github.com/AmirInit/browser-extension-mv3/commit/{BUILD_SUPPORT_COMMIT}\n- Pipeline commit: {data['pipeline_sha']}\n- Build run: {data['run_url']}\n- Redux integration: {data['redux_integration']}; reviewed uBO commit: {UBO_COMMIT}\n- Dependency audit: {json.dumps(data['audit_summary'], sort_keys=True)}\n- Package SHA-256: `{data['archive_sha256']}`\n\nThe Redux transport is regression-tested at simulated 100, 1,000, and 3,000-tab workloads. The compiled extension is checked for the production Windscribe API and fallback domain. An offline Chrome for Testing 131 smoke opens the actual built popup, checks Redux and enabled filtering rulesets, and stops and reactivates its MV3 worker. The official fresh public Chrome location metadata is validated at build time. **Security warning:** the full dependency audit reports {data['audit_summary']['high']} high-severity finding occurrences; distinct advisory IDs are in BUILD-INFO.json. Non-critical findings remain.\n\nAutomated tests do not establish authenticated connectivity, leak protection, or complete privacy/security. This build is unsigned and does not auto-update. Test it in a separate browser profile before considering an update. Extension settings and sign-in are separate if the extension ID changes.\n\nInstallation, updating without replacing an existing profile, and rollback: https://github.com/AmirInit/browser-extension-mv3/blob/public/docs/community-releases.md\n'''
+    previous = data.get('previous_sha')
+    if previous and previous != data['upstream_sha']:
+        comparison = f"[Upstream changes since the previous release](https://github.com/Windscribe/browser-extension-mv3/compare/{previous}...{data['upstream_sha']})"
+    elif previous:
+        comparison = "This revision uses the same upstream commit as the previous release."
+    else:
+        comparison = "This is the first community release."
+    repository, _ = data['run_url'].rsplit('/actions/runs/', 1)
+    guide = f"{repository}/blob/{data['pipeline_sha']}/README.md"
+    return f"""# Windscribe {data['version']} — Community Patched
+
+{LABEL}
+
+Community revision `{data['release_tag']}`. The installable file is **windscribe-community.zip**.
+
+- [Official Windscribe source at `{data['upstream_sha']}`](https://github.com/Windscribe/browser-extension-mv3/commit/{data['upstream_sha']})
+- {comparison}
+- [Redux performance patch at `{PERFORMANCE_COMMIT}`]({repository}/commit/{PERFORMANCE_COMMIT})
+- [Location build support at `{BUILD_SUPPORT_COMMIT}`]({repository}/commit/{BUILD_SUPPORT_COMMIT})
+- [Release controls at `{data['pipeline_sha']}`]({repository}/commit/{data['pipeline_sha']})
+- [Test, audit and build logs]({data['run_url']})
+- Redux integration mode `{data['redux_integration']}` and [reviewed uBO commit `{UBO_COMMIT}`](https://github.com/Windscribe/ubo-lite/commit/{UBO_COMMIT}).
+- ZIP SHA-256 `{data['archive_sha256']}`.
+
+The transport regression suite passed. At 100, 1,000 and 3,000 simulated tabs the benchmark recorded zero tab messages and zero tab queries. The store sent 21 runtime broadcasts in each fixture (initial state and 20 updates). Lint, TypeScript, generated privacy bundles, production API configuration, manifest policy and archive checks passed. Offline Chrome for Testing 131 loaded the popup, synchronized Redux, checked filtering rulesets and restarted the MV3 worker.
+
+The dependency audit reported `{json.dumps(data['audit_summary'], sort_keys=True)}`. **BUILD-INFO.json** lists distinct high-severity advisory IDs. These counts cover the dependency graph, including build tools.
+
+This unsigned Chromium prerelease requires manual validation of account sign-in, proxy routing, WebRTC and other privacy settings. Verify SHA256SUMS and extract the ZIP into a permanent directory for **Load unpacked**. Test updates in an isolated profile and preserve the original installation path for rollback. Unpacked installations receive updates through manual replacement. [Installation, updates and rollback]({guide})
+"""
 
 
 def validate_envelope(envelope, out):

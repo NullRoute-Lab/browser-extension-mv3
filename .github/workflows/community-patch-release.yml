@@ -5,8 +5,8 @@ on:
     - cron: '31 4 * * 1'
   workflow_dispatch:
     inputs:
-      force_build:
-        description: Build a new prerelease even when source and patches are unchanged
+      validate_only:
+        description: Run the full build and verify release assets without creating a tag or release
         type: boolean
         default: false
 
@@ -45,13 +45,12 @@ jobs:
         name: Detect current source and prior completed releases
         env:
           GH_TOKEN: ${{ github.token }}
-          FORCE_BUILD: ${{ inputs.force_build && 'true' || 'false' }}
         run: python3 automation/detect.py
 
   build:
     name: Build and validate without release credentials
     needs: detect
-    if: needs.detect.outputs.should_build == 'true'
+    if: needs.detect.outputs.should_build == 'true' || inputs.validate_only
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -142,18 +141,16 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  publish:
-    name: Verify provenance and publish prerelease
+  validate:
+    name: Verify candidate without publishing
     needs: [detect, build]
-    if: >-
-      needs.build.result == 'success' && github.ref == 'refs/heads/public' &&
-      github.repository == 'AmirInit/browser-extension-mv3'
+    if: inputs.validate_only
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       actions: read
-      contents: write
-    env:
+      contents: read
+    env: &verification_env
       UPSTREAM_SHA: ${{ needs.detect.outputs.upstream_sha }}
       VERSION: ${{ needs.detect.outputs.version }}
       SOURCE_FINGERPRINT: ${{ needs.detect.outputs.source_fingerprint }}
@@ -165,11 +162,13 @@ jobs:
       ARTIFACT_ID: ${{ needs.build.outputs.artifact_id }}
       ARTIFACT_DIGEST: ${{ needs.build.outputs.artifact_digest }}
     steps:
-      - name: Check out trusted release controls only
+      - &checkout_controls
+        name: Check out trusted release controls only
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
-      - name: Download artifact and verify run-bound digest
+      - &verify_artifact
+        name: Download artifact and verify run-bound digest
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -178,6 +177,24 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" > "$RUNNER_TEMP/artifact-envelope.zip"
           python3 automation/verify-github-artifact.py "$RUNNER_TEMP/artifact-info.json" "$RUNNER_TEMP/artifact-envelope.zip"
           python3 automation/artifacts.py validate-envelope "$RUNNER_TEMP/artifact-envelope.zip" "$RUNNER_TEMP/verified-release"
+
+  publish:
+    name: Verify provenance and publish prerelease
+    needs: [detect, build]
+    # Immutable IDs allow renames; another repository or owner cannot publish.
+    if: >-
+      needs.detect.outputs.should_build == 'true' && needs.build.result == 'success' &&
+      !inputs.validate_only && github.ref == 'refs/heads/public' &&
+      github.repository_id == '1466614713' && github.repository_owner_id == '220089981'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: write
+    env: *verification_env
+    steps:
+      - *checkout_controls
+      - *verify_artifact
       - name: Create immutable tag and draft prerelease, then verify every uploaded asset
         env:
           GH_TOKEN: ${{ github.token }}

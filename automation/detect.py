@@ -65,7 +65,18 @@ def release_metadata(body: str):
     return obj if isinstance(obj, dict) else None
 
 
-def choose(releases, tags, version, upstream, fingerprint, patches, force=False):
+def released_patch_digest(tag, meta):
+    # wsfix.1 used the digest of the entire publisher as its patch identifier.
+    # These values come from the reviewed files at its tag, db56e739. Do not
+    # derive the replacement from the working tree: a changed overlay must build.
+    if (tag == 'v4.3.1-wsfix.1' and meta.get('upstream_sha') == 'cfb29151334e38707d7cfffa3b52fc87c8de3f3f'
+            and meta.get('source_fingerprint') == '608de2c197a30e452397113b89c17efa9aa501c43b10450eb4e71cf8617ea319'
+            and meta.get('patch_digest') == '348a77eea90627e2340e21f049b3f437a46af2cfd7a393f065292e6013097e08'):
+        return 'c451c09cf7927a7b8c8028d823368ebd4e463e2e642ca3b374b1dd33a09936f1'
+    return meta.get('patch_digest')
+
+
+def choose(releases, tags, version, fingerprint, patches):
     max_rev = 0
     already = None
     previous = ''
@@ -79,14 +90,17 @@ def choose(releases, tags, version, upstream, fingerprint, patches, force=False)
         if match:
             max_rev = max(max_rev, int(match.group(1)))
         meta = release_metadata(release.get('body', ''))
-        assets = {asset.get('name') for asset in release.get('assets', []) if asset.get('size', 0) > 0}
+        assets = {asset.get('name') for asset in release.get('assets', [])
+                  if asset.get('size', 0) > 0 and asset.get('state') == 'uploaded'}
         complete = not release.get('draft', False) and {'windscribe-community.zip', 'SHA256SUMS', 'CHANGELOG.md', 'BUILD-INFO.json'} <= assets
         if complete and meta and is_sha(meta.get('upstream_sha', '')) and not previous:
             previous = meta['upstream_sha']
-        if complete and meta and meta.get('version') == version and meta.get('source_fingerprint') == fingerprint and meta.get('patch_digest') == patches:
-            already = release.get('html_url', '')
+        tag = release.get('tag_name', '')
+        if (match and tag in tags and complete and meta and meta.get('version') == version
+                and meta.get('source_fingerprint') == fingerprint and released_patch_digest(tag, meta) == patches):
+            already = release['html_url']
     tag = f'v{version}-wsfix.{max_rev + 1}'
-    return {'should_build': 'false' if already and not force else 'true', 'tag': tag,
+    return {'should_build': 'false' if already else 'true', 'tag': tag,
             'previous_sha': previous, 'existing_url': already or ''}
 
 
@@ -151,11 +165,11 @@ def main():
         raise ValueError('official source tree is incomplete')
     fingerprint = relevant_fingerprint(tree['tree'])
     releases = pages('/repos/' + repo + '/releases')
-    refs = pages('/repos/' + repo + '/git/matching-refs/tags/v' + version + '-wsfix.')
-    existing_tags = [x['ref'].removeprefix('refs/tags/') for x in refs]
-    choice = choose(releases, existing_tags, version, head, fingerprint, patch_digest(), os.getenv('FORCE_BUILD') == 'true')
+    existing_tags = [tag['name'] for tag in pages('/repos/' + repo + '/tags')]
+    patches = patch_digest()
+    choice = choose(releases, existing_tags, version, fingerprint, patches)
     values = {'upstream_sha': head, 'version': version, 'source_fingerprint': fingerprint,
-              'patch_digest': patch_digest(), **choice}
+              'patch_digest': patches, **choice}
     write_outputs(os.environ['GITHUB_OUTPUT'], values)
     print('Selected official source:', selected_ref, '; commit:', head, '; version:', version)
     print('Official branches:', json.dumps([{'name': x['name'], 'sha': x['commit']['sha']} for x in branches], ensure_ascii=True))

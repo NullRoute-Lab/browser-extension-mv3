@@ -2,7 +2,6 @@
 """Apply only reviewed patches; unknown integration states stop before release."""
 from __future__ import annotations
 import json
-import os
 from pathlib import Path
 import re
 import subprocess
@@ -15,10 +14,13 @@ def run(args, cwd, check=True):
 
 
 def apply_or_already(source, patch):
-    if run(['git', 'apply', '--check', str(patch)], source, False).returncode == 0:
-        run(['git', 'apply', str(patch)], source)
+    # Documentation does not ship in the extension. An upstream README/edit
+    # should not change the outcome of a code compatibility probe.
+    apply = ['git', 'apply', '--exclude=docs/**']
+    if run([*apply, '--check', str(patch)], source, False).returncode == 0:
+        run([*apply, str(patch)], source)
         return 'applied'
-    if run(['git', 'apply', '--reverse', '--check', str(patch)], source, False).returncode == 0:
+    if run([*apply, '--reverse', '--check', str(patch)], source, False).returncode == 0:
         return 'already-applied'
     return 'incompatible'
 
@@ -42,10 +44,54 @@ def check_architecture(source):
             raise ValueError('a content script may consume the Redux proxy; review messaging architecture')
     if uses != allowed:
         raise ValueError('Redux consumer set changed; review before removing tab broadcasts: ' + repr(sorted(uses)))
-    # New content scripts or proxy wiring can add indirect subscribers not caught by imports.
-    diff = run(['git', 'diff', '--quiet', BASE, 'HEAD', '--', 'src/pages/contentScripts', 'src/pages/proxyStore.ts', 'src/state/webExtAdapter.ts'], source, False)
-    if diff.returncode:
-        raise ValueError('content scripts or Redux wiring changed; review compatibility')
+
+
+# These paths implement credential handling, proxy routing, filtering, Redux
+# wiring, or build entry points. A successful offline popup test alone cannot
+# establish that changes here are compatible with an authenticated session.
+REVIEWED_PATHS = (
+    '.gitmodules', '.npmrc', '.yarnrc*', '.yarn', '.babelrc*', 'babel.config.*',
+    'tsconfig.json', 'webpack.config.*', 'src/api', 'src/backgroundScripts.js',
+    'src/pages/background', 'src/pages/content', 'src/pages/contentScripts',
+    'src/pages/proxyStore.ts', 'src/services', 'src/state', 'src/utils',
+    'src/migrations', 'src/views/Login', 'src/views/Privacy',
+)
+# Git tree objects from the reviewed performance commit. If the upstream PR
+# lands verbatim, its build hooks and dependency patch need no second review.
+PERFORMANCE_TREES = {
+    'scripts': 'ec40b1fb7456ba277ab98e9f89c21695f3ed32ae',
+    'patches': '0c91e5b1d965ee8643f5ce5d9d9464be249c1669',
+}
+PERFORMANCE_SCRIPTS = {
+    'postinstall': 'node scripts/applyReduxBroadcastPatch.js',
+    'test:redux-sync': 'node --test tests/unit/*.test.cjs',
+    'benchmark:redux-sync': 'node tests/performance/reduxBroadcast.bench.cjs',
+    'benchmark:redux-browser': 'node tests/performance/browserReduxBench.cjs',
+}
+
+
+def check_reviewed_source(source):
+    changes = run(['git', 'diff', '--name-only', BASE, 'HEAD', '--', *REVIEWED_PATHS], source).stdout.splitlines()
+    if changes:
+        raise ValueError('security-sensitive upstream changes require review: ' + ', '.join(changes[:10]))
+
+    tree = run(['git', 'ls-tree', '-r', 'HEAD'], source).stdout.splitlines()
+    if any(row.startswith('120000 ') for row in tree):
+        raise ValueError('symlinks in the upstream checkout require review')
+
+    for path, reviewed in PERFORMANCE_TREES.items():
+        if run(['git', 'diff', '--quiet', BASE, 'HEAD', '--', path], source, False).returncode:
+            actual = run(['git', 'rev-parse', 'HEAD:' + path], source, False)
+            if actual.stdout.strip() != reviewed:
+                raise ValueError('upstream ' + path + ' changed; review build integration')
+
+    baseline = json.loads(run(['git', 'show', BASE + ':package.json'], source).stdout)
+    candidate = json.loads((source / 'package.json').read_text())
+    if candidate.get('scripts') not in (baseline['scripts'], {**baseline['scripts'], **PERFORMANCE_SCRIPTS}):
+        raise ValueError('upstream package scripts changed; review build integration')
+    for key in ('workspaces', 'packageManager', 'installConfig'):
+        if candidate.get(key) != baseline.get(key):
+            raise ValueError('upstream package manager configuration changed: ' + key)
 
 
 def prepare(source, sha):
@@ -55,6 +101,7 @@ def prepare(source, sha):
         raise ValueError('official history is not descended from the reviewed baseline')
     if run(['git', 'status', '--porcelain', '--untracked-files=no'], source).stdout.strip():
         raise ValueError('candidate checkout has unexpected modifications')
+    check_reviewed_source(source)
     check_architecture(source)
     gitlink = run(['git', 'ls-tree', 'HEAD', 'ubo-lite-mirror'], source).stdout.strip()
     if gitlink != f'160000 commit {UBO_COMMIT}\tubo-lite-mirror':
@@ -91,6 +138,13 @@ def prepare(source, sha):
 
 
 def finish_equivalent(source):
+    # Installation and the equivalent-dependency probe have run in a container
+    # with a writable candidate checkout. Validate every host-side write path.
+    for relative in ('.community-ci', '.community-ci/mode', 'scripts', 'scripts/build.js',
+                     'scripts/loadBuildLocations.js', 'tests', 'tests/unit',
+                     'tests/unit/buildLocations.community.test.cjs'):
+        if (source / relative).is_symlink():
+            raise ValueError('symlink in equivalent integration path: ' + relative)
     ci = source / '.community-ci'
     if (ci / 'mode').read_text().strip() != 'equivalent-probe':
         raise ValueError('not an equivalent-probe candidate')

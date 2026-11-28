@@ -30,6 +30,8 @@ Human-facing documentation. For the agent-facing quick-reference see
 
 ### Building and shipping
 
+- [Community releases](community-releases.md) — how the fork selects an upstream revision, tests patches, verifies assets and publishes prereleases.
+
 - [`build-system.md`](./build-system.md) — what `yarn build` actually does,
   webpack `entry` points, asset copying, manifest handling, and build-time
   code generation.

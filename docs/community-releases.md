@@ -1,137 +1,50 @@
-# Community-patched Windscribe builds
+# Maintaining community releases
 
-**UNOFFICIAL COMMUNITY BUILD — NOT AFFILIATED WITH OR ENDORSED BY WINDSCRIBE.**
+NullRoute-Lab publishes unofficial Chromium prereleases. Users can find the Vivaldi and Chrome installation, in-place update, and rollback instructions in the [README](../README.md). Windscribe develops the upstream extension and operates its service. It has no affiliation with this fork.
 
-These are unsigned, unpacked Chromium extensions built by this fork. They are
-not Chrome Web Store releases, do not auto-update, and have not been reviewed
-or endorsed by Windscribe. Every automated release is a **prerelease**. Tests
-cannot prove that authentication, all proxy routes, WebRTC leak protection,
-filtering, or other privacy features work. Validate a candidate independently
-before relying on it. A browser extension proxy is not a system-wide VPN.
+## Choosing a candidate
 
-## Monitoring and build
+The release workflow lives on the fork's default branch, `public`. GitHub checks on Mondays at 04:31 UTC. Maintainers can also choose **Community patched extension → Run workflow → public** in Actions. The runner uses Windscribe's public source and location feeds. It runs independently of maintainers' computers and requires no Windscribe account. [Workflow](../.github/workflows/community-patch-release.yml) · [Run history](https://github.com/NullRoute-Lab/browser-extension-mv3/actions/workflows/community-patch-release.yml)
 
-The [workflow](../.github/workflows/community-patch-release.yml) runs every
-Monday at 04:31 UTC and can also be started from Actions → **Community patched
-extension** → **Run workflow**, on the `public` branch. It examines Windscribe's
-`public` branch, branch list, tags, exact commit, `package.json`, and
-`src/manifest.json`. A newer numeric official tag is selected only if its
-package and manifest versions agree and its commit descends from the selected
-public source; ambiguous tags fail safely. Experimental branch heads are
-reported but are not automatically built. A fingerprint covers the source tree except documentation;
-a changed commit with an unchanged version still triggers a build if the
-fingerprint changes. A complete existing release for the same source and
-patch fingerprint is skipped. Select **force_build** to create a new revision
-intentionally. Existing tags, releases, and assets are never overwritten.
+1. Detection reads Windscribe's `public` HEAD, branches and numeric version tags, and verifies that `package.json` and `src/manifest.json` agree. It may select a newer tagged descendant with consistent versions. Ambiguous history requires review. The experimental branch is listed for visibility.
+2. A fingerprint covers upstream source entries, file modes and submodule pins, excluding documentation. A source change can trigger a build within the same upstream version. The detector compares the source and patch fingerprints with completed releases and reserves existing tag and draft revision numbers.
+3. An ordinary run skips a matching complete release. For a rehearsal, select **validate_only**. This exercises the build and release checks even for an already released source. It cannot create a tag or publish assets.
+4. A new candidate uses the next available `v<upstream-version>-wsfix.<revision>` tag. The manifest retains the original Windscribe version. The tag identifies the release pipeline commit. The release metadata separately identifies the exact upstream and patch commits.
 
-On GitHub's public repositories, scheduled workflows can be automatically
-disabled after 60 days without repository activity. GitHub also describes
-scheduled runs as best effort; they may be delayed. Check the workflow's state
-in the Actions tab and re-enable it if necessary. A manual run remains available.
-See [GitHub's scheduled-event documentation](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule).
+GitHub can delay scheduled runs and can deactivate a public repository's schedule after 60 days of inactivity. Check the latest scheduled run and workflow state in Actions if a check is overdue. A maintainer can re-enable a disabled workflow there. [GitHub schedule reference](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)
 
-The candidate is checked out from the exact official commit, not from the
-fork's default-branch extension source. The reviewed Redux patch and build-data
-support are applied in a disposable checkout. If upstream appears to contain an
-independent equivalent fix, the pipeline runs the trusted transport tests
-against that upstream dependency; ambiguous changes fail rather than suppressing
-messaging. Changes to content-script/Redux wiring, the uBO submodule, its origin,
-permissions, incompatible patch contexts, or an incomplete audit require manual
-review. The current uBO commit is kept as-is; future uBO changes require the
-checklist in the upstream repository's `docs/ubo-lite-mirror.md`.
+## Build and verification gates
 
-The build writes a temporary `.env` containing only the public production API
-and fallback domains, browser type, and Redux port. This is necessary because
-upstream's webpack plugin does not import shell variables by default. The
-archive and publisher independently check the compiled bundles for the
-production domains and reject a staging or missing configuration. The file
-contains no credentials and is not included in the release.
+| Stage | What must pass |
+| --- | --- |
+| Prepare | Check out the detected upstream SHA in a disposable workspace. Confirm reviewed messaging architecture, security-sensitive inputs, submodule origin and exact uBO commit. Apply reviewed compatible overlays. If an independent upstream implementation appears to resolve tab fan-out, run the trusted transport probe against the installed dependency. Ambiguous or failing behavior requires review. |
+| Obtain public build data | Fetch fresh free and Pro Chrome server lists from Windscribe's official asset CDN or its approved fallback. Validate their timestamps and agreement after reducing them to location and group IDs, country, time zone and coordinates. An unavailable or inconsistent feed stops the build. |
+| Install and audit | Use the frozen dependency lockfile in a constrained container with lifecycle scripts disabled. A missing or incomplete audit, or any critical finding, blocks publication. Counts include the full dependency tree. High-severity advisory identifiers are disclosed in the build information. |
+| Build and test | Run Redux and build-location regressions, simulated large-tab tests, lint, TypeScript checks and a production build with network access disabled. Check generated privacy scripts, compiled API and fallback hosts, manifest permissions and filtering resources. The temporary production configuration contains public values only. |
+| Browser smoke | Open the built popup in a disposable, offline Chrome for Testing 131 profile. Check the production Redux state and enabled filtering rulesets, stop the MV3 worker and verify that a subsequent state request wakes it. |
+| Package and publish | Package the complete extension and licenses. Verify the current Actions artifact's identity, run, commit and SHA-256, the inner ZIP and its checksum, manifest and metadata. Only the authorized publisher may create a fresh tag and draft. It verifies each uploaded asset's digest before publishing the prerelease. |
 
-Build-time warp metadata comes from Windscribe's publicly accessible Chrome
-location endpoints on its official primary CDN or documented fallback. The
-pipeline fetches the free and Pro lists, retains only IDs, country codes, time
-zones, and coordinates, requires them to agree, and requires recent HTTP
-`Date`, `Last-Modified`, and `Age` headers. It aborts if metadata is unavailable,
-stale, inconsistent, or invalid. These checks do not prove that an
-account-specific location set is complete. No account credentials, user
-sessions, browsing data, or private location export are used in CI. Runtime
-Windscribe login is unchanged.
+The complete release controls have a separate digest in candidate provenance. Changes to documentation or the publisher alone do not warrant another extension download. When a change outside the overlays alters the extension itself, for example a new build image, production API configuration or location transformation, increment `BUILD_RECIPE_REVISION` in `automation/common.py`. This changes the release fingerprint.
 
-The current 4.3.1 overlay updates the lockfile for known critical advisories in
-`crypto-js`, `@babel/traverse`, `basic-ftp`, `loader-utils`, `proxy-addr`,
-`websocket-driver`, and `webpack`. It is a change
-from the previously installed local build and needs its own authenticated
-validation. The full dependency audit must complete with **zero critical**
-findings; lower-severity findings, including high-severity findings, remain
-visible in each release's `BUILD-INFO.json`, including unique high-severity
-advisory IDs. A passed audit is not a security
-certification. Critical failures preserve the previous release and leave the
-workflow failed.
+The build runs with read access. The write-capable job is restricted to the canonical repository, organization and release branch. Its identity gate uses numeric GitHub IDs, which survive renames. A transfer to another owner requires an explicit review. Action revisions and container images are pinned. The publisher executes trusted controls and treats the candidate as data.
 
-Dependency installation uses a frozen lockfile and disables lifecycle scripts.
-Upstream build and test code runs in a constrained container with no GitHub
-release credentials; the test/build container has no network. Generated-script validator errors,
-which upstream currently logs without failing its build, also block publication. A second offline, read-only container
-loads the built extension in Chrome for Testing 131, checks its popup, Redux
-state and enabled filtering rulesets, and stops and reactivates its MV3 worker.
-The separate
-publishing job has `contents: write`, does not run candidate code, verifies the
-current run's artifact ID and SHA-256 against GitHub's artifact API, checks the
-archive and manifest, creates a new tag atomically, creates a draft, verifies
-all uploaded asset digests, and only then publishes the prerelease. An artifact
-hash binds data to the run; it is not an independent source audit or a signed
-software attestation. Actions and the build image are pinned by digest.
+Every published version has four assets. `windscribe-community.zip` contains `manifest.json` at the archive root. `SHA256SUMS` covers the ZIP. `BUILD-INFO.json` records source, patches, pipeline, audit and test evidence. `CHANGELOG.md` links the upstream changes, build run and installation guide. Existing tags and assets are retained, including older releases whose embedded provenance links use the repository name at the time of publication.
 
-## Install and verify a prerelease
+## Reviewing failures and updating overlays
 
-1. Download `windscribe-community.zip`, `SHA256SUMS`, `CHANGELOG.md`, and
-   `BUILD-INFO.json` from a prerelease in this fork. In the download directory,
-   run `sha256sum --check SHA256SUMS`. The checksum detects transfer errors; a
-   checksum from the same release is not an independent signature.
-2. Extract the archive into a **new, empty** directory and load that directory
-   via Vivaldi's Extensions page → Developer mode → **Load unpacked**. Use an
-   isolated browser profile for initial testing. Do not remove or reset an
-   existing extension or profile. A separately loaded directory usually has a
-   different extension ID and separate settings and sign-in.
-3. Sign in normally, check the intended proxy route and privacy settings, test
-   WebRTC and filtering relevant to your use, and restart the test browser.
-   Never put credentials into GitHub issues or build logs.
+Start with the first failing step in the run. Retry a temporary service or runner failure after availability returns. A failed security, compatibility or audit gate needs investigation before the next publication. The last published release stays available. If publication stopped after reserving a tag or uploading a draft, inspect it in Releases. Preserve it while investigating. Detection accounts for occupied revision numbers on a subsequent run.
 
-## Updating an existing unpacked installation
+For a source update, compare the recorded upstream commits. Inspect new content-script consumers, background messaging, proxy and auth paths, build inputs and manifest capabilities. If uBO changes, review the Windscribe-specific integration checklist before updating a pin. Match any revised overlay to a reviewable commit and update the baseline, policy and behavioral tests together. Keep changes to the upstream PR branch independent of release-control maintenance. [uBO integration](ubo-lite-mirror.md) · [Upstream performance PR](https://github.com/Windscribe/browser-extension-mv3/pull/8)
 
-Do not simply load a new folder into a working profile and assume it will use
-the same extension storage: unpacked extension IDs depend on the manifest key
-or on the installed path. A changed ID means a separate extension and storage.
+Run the control tests from the repository root, then use the validation-only workflow on the reviewed revision. The Actions logs give the failing step, upstream SHA and tool results. Keep account details, raw browser logs and profile data out of reports.
 
-After validating a candidate in isolation, gracefully close Vivaldi. Back up
-the existing **extension program directory** to a new, uniquely named private
-backup; do not touch the browser profile or extension storage. Stage the new
-archive in a new directory on the same filesystem. Move the existing program
-directory intact to the private backup and move the validated staged directory
-to the **same original absolute path**. Preserve the old directory for rollback.
-Restart Vivaldi, confirm that the extension ID and its settings are unchanged,
-and repeat the connection and privacy checks. A changed manifest key or browser
-behavior can still change identity; if it does, restore the prior program
-directory rather than deleting or migrating extension storage. Never overwrite
-an existing backup.
+```sh
+python3 -m unittest discover -s automation/tests -v
+actionlint .github/workflows/community-patch-release.yml
+```
 
-For the original local repair, the stable program path is
-`~/.local/share/windscribe-custom-builds/4.3.1-7d3bead-993zszht/extension`.
-The pipeline does not read, write, replace, or update this directory.
+## Manual validation before relying on a candidate
 
-To roll back a program update, close Vivaldi, move the new program directory to
-a new unique location, and restore the backed-up program directory at the
-original path. Alternatively, disable the custom extension in Vivaldi and
-re-enable the still-installed official extension. Do not uninstall either or
-clear its storage. Proxy-controlling extensions can conflict; avoid enabling
-multiple proxy controllers simultaneously.
+Use an isolated browser profile and a legitimate test account. Confirm normal sign-in, connection to the selected region, the intended browser route, disconnect/reconnect and behavior after a browser restart. Exercise proxy allowlists, filtering, WebRTC handling and privacy warps relevant to the intended setup. For a performance check, compare the same tab fixture, state updates and trace interval. Record the tag, browser version, OS, steps and aggregate results. Keep IPs, browsing URLs and credentials private.
 
-## Maintenance
-
-The workflow definitions and verified patch overlays live on the fork's
-`public` branch; the existing performance branch and upstream PR are separate.
-If an upstream source, submodule, dependency, API, or manifest change makes
-an overlay incompatible, the workflow fails safely. Review the failing run,
-update the overlay and tests in a feature branch, review the lockfile and uBO
-checklist, then merge without rewriting existing branches. No stale server list,
-credentials, personal profiles, or browsing data should be committed.
+CI cannot reproduce account-specific location availability, authenticated routing or every privacy setting. Its dependency report includes build and test tools alongside packages that can be bundled into the extension. Assess individual advisories against shipped code and configuration. The checksum detects corruption against the published digest. It supplies no independent signature.

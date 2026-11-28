@@ -12,17 +12,30 @@ PERFORMANCE_COMMIT = '7d3beadc3ae7414f93b0f477c1b408e770899216'
 BUILD_SUPPORT_COMMIT = 'a2daa80828401da49192f72ff9a00e1817c5b75c'
 UBO_COMMIT = '7ec4565b320a19b19583ce03ab1a26f493dee52f'
 PATCHES = ('patch-performance.diff', 'patch-build-locations.diff', 'patch-security-lock.diff')
+# Bump for a change to the produced extension outside the hashed overlays,
+# e.g. a new compiler image, webpack environment or metadata transformation.
+BUILD_RECIPE_REVISION = 1
 LABEL = 'UNOFFICIAL COMMUNITY BUILD — NOT AFFILIATED WITH OR ENDORSED BY WINDSCRIBE.'
 
 
 def patch_digest() -> str:
-    # Any release-control change may justify a rebuild, not just patch changes.
+    """Identity of the overlays applied to upstream source, independent of publishing machinery."""
+    overlays = digest_files([ROOT / name for name in (*PATCHES, 'fixtures/loadBuildLocations.js')])
+    return hashlib.sha256(f'{BUILD_RECIPE_REVISION}:{overlays}'.encode()).hexdigest()
+
+
+def controls_digest() -> str:
+    """Keep the complete release-control identity in the independently verified provenance."""
     files = [p for p in ROOT.rglob('*') if p.is_file() and not p.is_symlink()
              and '__pycache__' not in p.parts and not p.name.endswith(('.pyc', '.pyo'))]
     workflow = ROOT.parent / '.github/workflows/community-patch-release.yml'
     if not workflow.is_file():
         raise ValueError('release workflow is missing')
-    files.append(workflow)
+    files.extend([workflow, ROOT.parent / 'src/manifest.json'])
+    return digest_files(files)
+
+
+def digest_files(files) -> str:
     h = hashlib.sha256()
     for file in sorted(files, key=lambda x: x.relative_to(ROOT.parent).as_posix()):
         name = file.relative_to(ROOT.parent).as_posix()

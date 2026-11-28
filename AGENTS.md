@@ -34,7 +34,7 @@ Cross-context state sync is done with
 
 | File                                           | Purpose                                                      |
 | ---------------------------------------------- | ------------------------------------------------------------ |
-| `README.md`                                    | Human onboarding. Prereqs, `.env`, `yarn build`, load unpacked. |
+| `README.md`                                    | Community releases, installation, updates, rollback and performance evidence. |
 | `AGENTS.md`                                    | This file.                                                   |
 | `package.json`                                 | Deps, scripts (`build`, `start`, `test`, `typecheck:tests`, `lint`, `slice`). |
 | `webpack.config.js`                            | Every entry point, asset copying, HtmlWebpackPlugin, DefinePlugin. |
@@ -44,6 +44,8 @@ Cross-context state sync is done with
 | `Dockerfile`                                   | CI image: node:22 + google-chrome-stable + firefox-esr + geckodriver + Xvfb. |
 | `.gitmodules`                                  | Declares the `ubo-lite-mirror` submodule.                    |
 | `.husky/pre-commit`                            | Runs `yarn lint` before every commit.                        |
+
+The NullRoute-Lab release workflow builds an exact upstream revision with overlays from `automation/`. Before changing detection, patch integration, candidate validation or publication, read [the community release guide](./docs/community-releases.md). The upstream PR branch is maintained separately.
 
 ### Source directories
 

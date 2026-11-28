@@ -13,10 +13,10 @@ from unittest.mock import patch
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from common import relevant_fingerprint, version_ok
-from detect import choose, select_official_candidate
+from common import patch_digest, relevant_fingerprint, version_ok
+from detect import choose, released_patch_digest, select_official_candidate
 from locations import check_fresh, sanitize
-from artifacts import check_runtime_config, safe_name, source_file, validate_zip
+from artifacts import check_runtime_config, policy_check, safe_name, source_file, validate_zip
 from prepare import finish_equivalent
 
 
@@ -54,16 +54,31 @@ class DetectionTests(unittest.TestCase):
     def test_completed_release_is_idempotent_and_changes_increment_revision(self):
         sha = 'a' * 40
         meta = {'version': '4.3.1', 'upstream_sha': sha, 'source_fingerprint': 'old', 'patch_digest': 'patch'}
-        assets = [{'name': n, 'size': 1} for n in ('windscribe-community.zip', 'SHA256SUMS', 'CHANGELOG.md', 'BUILD-INFO.json')]
+        assets = [{'name': n, 'size': 1, 'state': 'uploaded'} for n in ('windscribe-community.zip', 'SHA256SUMS', 'CHANGELOG.md', 'BUILD-INFO.json')]
         release = {'tag_name': 'v4.3.1-wsfix.2', 'draft': False, 'body': '<!-- WSFIX-METADATA ' + json.dumps(meta) + ' -->', 'assets': assets, 'html_url': 'https://example.test/release'}
-        result = choose([release], [], '4.3.1', sha, 'old', 'patch')
+        result = choose([release], [release['tag_name']], '4.3.1', 'old', 'patch')
         self.assertEqual(result['should_build'], 'false')
         self.assertEqual(result['previous_sha'], sha)
-        self.assertEqual(choose([release], [], '4.3.1', sha, 'new', 'patch')['tag'], 'v4.3.1-wsfix.3')
-        self.assertEqual(choose([release], [], '4.3.1', sha, 'old', 'patch', True)['should_build'], 'true')
+        self.assertEqual(choose([release], [release['tag_name']], '4.3.1', 'new', 'patch')['tag'], 'v4.3.1-wsfix.3')
+        self.assertEqual(choose([release], [], '4.3.1', 'old', 'patch')['should_build'], 'true')
+        self.assertEqual(choose([release], [release['tag_name']], '4.3.1', 'old', 'new-patch')['should_build'], 'true')
         release['draft'] = True
-        self.assertEqual(choose([release], [], '4.3.1', sha, 'old', 'patch')['should_build'], 'true')
-        self.assertEqual(choose([], ['v4.3.1-wsfix.4'], '4.3.1', sha, 'new', 'patch')['tag'], 'v4.3.1-wsfix.5')
+        self.assertEqual(choose([release], [release['tag_name']], '4.3.1', 'old', 'patch')['should_build'], 'true')
+        self.assertEqual(choose([], ['v4.3.1-wsfix.4'], '4.3.1', 'new', 'patch')['tag'], 'v4.3.1-wsfix.5')
+
+    def test_recipe_revision_changes_the_patch_fingerprint(self):
+        first = patch_digest()
+        with patch('common.BUILD_RECIPE_REVISION', 999):
+            self.assertNotEqual(patch_digest(), first)
+
+    def test_transfer_recognizes_only_the_original_legacy_fingerprint(self):
+        meta = {'upstream_sha': 'cfb29151334e38707d7cfffa3b52fc87c8de3f3f',
+                'source_fingerprint': '608de2c197a30e452397113b89c17efa9aa501c43b10450eb4e71cf8617ea319',
+                'patch_digest': '348a77eea90627e2340e21f049b3f437a46af2cfd7a393f065292e6013097e08'}
+        revision_one = 'c451c09cf7927a7b8c8028d823368ebd4e463e2e642ca3b374b1dd33a09936f1'
+        self.assertEqual(released_patch_digest('v4.3.1-wsfix.1', meta), revision_one)
+        self.assertEqual(released_patch_digest('v4.3.1-wsfix.2', meta), meta['patch_digest'])
+        self.assertEqual(released_patch_digest('v4.3.1-wsfix.1', {**meta, 'upstream_sha': '0' * 40}), meta['patch_digest'])
 
 
 class LocationTests(unittest.TestCase):
@@ -121,6 +136,13 @@ class EquivalentIntegrationTests(unittest.TestCase):
 
 
 class ArtifactTests(unittest.TestCase):
+    def test_added_manifest_capabilities_require_review(self):
+        source = Path(__file__).resolve().parents[2] / 'src/manifest.json'
+        manifest = json.loads(source.read_text())
+        manifest['externally_connectable'] = {'matches': ['https://*.example.com/*']}
+        with self.assertRaisesRegex(ValueError, 'manifest field needs review: externally_connectable'):
+            policy_check(manifest, manifest['version'], [])
+
     def test_path_traversal_and_ambiguous_paths_rejected(self):
         for path in ('../a', '/etc/passwd', 'a/../b', 'a//b', 'a/./b', 'C:/x', 'a\\b'):
             self.assertFalse(safe_name(path), path)
