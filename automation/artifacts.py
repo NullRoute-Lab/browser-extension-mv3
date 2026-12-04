@@ -274,7 +274,7 @@ The pinned uBlock Lite `prevent-fetch` scriptlet now respects cancellation of fi
 
 The transport tests measured zero tab queries and zero tab messages at 100, 500, 1,000 and 3,000 simulated tabs. Each fixture sent 21 runtime broadcasts for initial state and 20 updates. Lint and TypeScript checks passed on the candidate. The production ZIP passed generated-asset and manifest checks. Offline Chrome exercised the registered scriptlet, a DNR rule, asynchronous tab closure and discard, and the first snapshot after a worker restart. Two authenticated loopback proxies exercised connection, switching and disconnect with WebRTC protection enabled.
 
-A line-one scriptlet stack can accompany an ordinary rejected site request. A public chart reproduced the warning on both builds. The original TradingView request and port sender remain unidentified. Live account routing and a personal chart session require separate verification. [Runtime investigation and troubleshooting]({repository}/blob/{data['pipeline_sha']}/docs/runtime-errors.md)
+A line-one scriptlet stack can accompany an ordinary rejected site request. Public chart tests reproduced the fetch rejection on both builds and with extensions disabled. The guest control recorded a CORS failure at TradingView’s news service. The original TradingView request and port sender remain unidentified. Live account routing and a personal chart session require separate verification. [Runtime investigation and troubleshooting]({repository}/blob/{data['pipeline_sha']}/docs/runtime-errors.md)
 
 The dependency audit reported `{json.dumps(data['audit_summary'], sort_keys=True)}`. **BUILD-INFO.json** lists distinct high-severity advisory IDs. These counts cover the dependency graph, including build tools.
 
