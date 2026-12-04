@@ -1,0 +1,164 @@
+diff --git a/src/services/offscreenActions/offscreenHub.ts b/src/services/offscreenActions/offscreenHub.ts
+index 4ab54b8..ffd0fe6 100644
+--- a/src/services/offscreenActions/offscreenHub.ts
++++ b/src/services/offscreenActions/offscreenHub.ts
+@@ -12,113 +12,83 @@ chrome.runtime.onMessage.addListener(handleMessages)
+ 
+ const worker = new Worker('./checkIp.worker.js')
+ 
+-async function sendMessageToWorker(worker: Worker, message: string) {
+-  return new Promise((resolve, reject) => {
+-    function handleMessage(event: MessageEvent<string>) {
++// Concurrent IP checks ask the same worker for the same probe.
++let pendingProbe: Promise<unknown> | undefined
++function probeIp(): Promise<unknown> {
++  if (pendingProbe) return pendingProbe
++  pendingProbe = new Promise((resolve, reject) => {
++    function cleanup() {
++      worker.removeEventListener('message', onMessage)
++      worker.removeEventListener('error', onError)
++    }
++    function onMessage(event: MessageEvent) {
++      cleanup()
+       resolve(event.data)
+-      worker.removeEventListener('message', handleMessage)
+     }
+-
+-    function handleError(error: ErrorEvent) {
+-      reject(error)
+-      worker.removeEventListener('error', handleError)
++    function onError(event: ErrorEvent) {
++      cleanup()
++      reject(new Error(event.message || 'IP probe worker failed'))
+     }
+-
+-    worker.addEventListener('message', handleMessage)
+-    worker.addEventListener('error', handleError)
+-
+-    worker.postMessage(message)
++    worker.addEventListener('message', onMessage)
++    worker.addEventListener('error', onError)
++    try {
++      worker.postMessage('nossl_call')
++    } catch (err) {
++      cleanup()
++      reject(err)
++    }
++  }).finally(() => {
++    pendingProbe = undefined
+   })
++  return pendingProbe
+ }
+ 
+ function handleMessages(
+   message: Message,
+   _sender: chrome.runtime.MessageSender,
+-  sendResponse: (response: any) => void,
++  sendResponse: (response: unknown) => void,
+ ) {
+   // Return early if this message isn't meant for the offscreen script
+-  if (message.target !== 'offscreen') {
++  if (message?.target !== 'offscreen') {
+     return false
+   }
+ 
++  const failure = (reason: string) => ({
++    logs: [{ level: 'ERROR', tag: 'offscreen', message: reason }],
++  })
++  let task: Promise<unknown>
+   switch (message.type) {
+     case 'migrateTheme':
+-      // Important:
+-      // Reason for return true and using then's
+-      // https://stackoverflow.com/a/53024910
+-      // https://issuetracker.google.com/issues/314359857?pli=1
+-
+-      setTheme().then(logs => {
+-        sendResponse({
+-          logs,
+-        })
+-      })
+-
+-      //TODO handle catch conditions here
++      task = setTheme().then(logs => ({ logs }))
+       break
+-
+     case 'migrateBlockerSettings':
+     case 'applyBlockerSettings':
+       if (!message.data) {
+-        sendResponse({
+-          logs: [
+-            {
+-              level: 'ERROR',
+-              message: 'Rulesets are undefined',
+-              tag: 'offscreen',
+-              data: message.data,
+-            },
+-          ],
+-        })
+-        return true
++        sendResponse(failure('Rulesets are undefined'))
++        return false
+       }
+-
+-      const rulesSets = message.data as string[]
+-
+-      sendApplyRulesSetMessageToUblock(rulesSets).then(logs => {
+-        sendResponse({
+-          logs,
+-        })
+-      })
+-
++      task = sendApplyRulesSetMessageToUblock(message.data as string[]).then(logs => ({ logs }))
+       break
+-
+     case 'migrateAllowlist':
+       if (!message.data) {
+-        sendResponse({
+-          logs: [
+-            {
+-              level: 'ERROR',
+-              message: 'Collection is undefined',
+-              tag: 'offscreen',
+-              data: message.data,
+-            },
+-          ],
+-        })
+-        return true
++        sendResponse(failure('Collection is undefined'))
++        return false
+       }
+-
+-      const collection = message.data as (CombinedAllowlistItem | undefined)[]
+-
+-      sendFilteringModeMessagesToUblock(collection).then(logs => {
+-        sendResponse({
+-          logs,
+-        })
+-      })
+-
++      task = sendFilteringModeMessagesToUblock(
++        message.data as (CombinedAllowlistItem | undefined)[],
++      ).then(logs => ({ logs }))
+       break
+-
+     case 'fireNoSSLRequest':
+-      // send message to worker and wait for it
+-      sendMessageToWorker(worker, 'nossl_call').then(res => sendResponse({ res }))
+-
++      task = probeIp().then(res => ({ res }))
+       break
+-
+     default:
+-      console.warn(`Unexpected message type received: '${message.type}'.`)
++      return false
+   }
+ 
+-  // needed to keep the channel open
++  task.then(sendResponse, err => {
++    const reason = err instanceof Error ? err.message : String(err)
++    sendResponse(failure(`Offscreen ${message.type} failed: ${reason}`))
++  })
+   return true
+ }
+ 

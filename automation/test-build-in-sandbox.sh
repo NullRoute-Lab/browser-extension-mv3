@@ -11,7 +11,15 @@ if [[ $mode == reviewed-patch ]]; then
 elif [[ $mode != equivalent-probed ]]; then
   echo 'Unsupported Redux integration mode' >&2; exit 1
 fi
-node --test /pipeline/fixtures/tests/unit/reduxBroadcast.test.cjs
+# Both Redux integration modes must supply the reviewed initial-state behavior.
+initial_state_patch=/pipeline/patch-redux-initial-state.diff
+if git apply --check "$initial_state_patch" 2>/dev/null; then
+  git apply "$initial_state_patch"
+elif ! git apply --reverse --check "$initial_state_patch"; then
+  echo 'The webext-redux initial state callback changed. Review lifecycle handling.' >&2
+  exit 1
+fi
+node --test /pipeline/fixtures/tests/unit/*.test.cjs
 if [[ $mode == reviewed-patch ]]; then node --test tests/unit/*.test.cjs; fi
 if [[ $mode == equivalent-probed ]]; then node --test tests/unit/buildLocations.community.test.cjs; fi
 node_modules/.bin/eslint ./src

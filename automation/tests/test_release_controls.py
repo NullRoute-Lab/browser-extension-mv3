@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from common import patch_digest, relevant_fingerprint, version_ok
 from detect import choose, released_patch_digest, select_official_candidate
 from locations import check_fresh, sanitize
-from artifacts import check_runtime_config, policy_check, safe_name, source_file, validate_zip
+from artifacts import benchmark_results, check_runtime_config, policy_check, safe_name, source_file, validate_zip
 from prepare import finish_equivalent
 
 
@@ -136,6 +136,16 @@ class EquivalentIntegrationTests(unittest.TestCase):
 
 
 class ArtifactTests(unittest.TestCase):
+    def test_release_requires_all_four_zero_fanout_measurements(self):
+        rows = [dict(tabCount=n, updates=20, runtimeBroadcasts=21, tabQueries=0, tabMessages=0)
+                for n in (100, 500, 1000, 3000)]
+        self.assertEqual(benchmark_results(rows), rows)
+        with self.assertRaisesRegex(ValueError, 'incomplete'):
+            benchmark_results(rows[:-1])
+        rows[-1]['tabMessages'] = 3000
+        with self.assertRaisesRegex(ValueError, 'regression'):
+            benchmark_results(rows)
+
     def test_added_manifest_capabilities_require_review(self):
         source = Path(__file__).resolve().parents[2] / 'src/manifest.json'
         manifest = json.loads(source.read_text())

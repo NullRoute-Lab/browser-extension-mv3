@@ -1,0 +1,63 @@
+--- a/src/state/webExtAdapter.ts
++++ b/src/state/webExtAdapter.ts
+@@ -18,7 +18,7 @@
+ import { testDexie } from 'utils/initializeDexie'
+ import { registerScript } from 'utils/scriptController'
+ 
+-export async function initializeWrappedStore(): Promise<StoreType> {
++export async function hydrateStore(): Promise<StoreType> {
+   const stateFromStorage = await browserApi.getStateFromStorage()
+ 
+   const lastStateFromStorage = stateFromStorage[STORAGE_CACHE_VERSION]
+@@ -35,6 +35,10 @@
+     store.dispatch(addOverlay('firefoxInPrivateMode'))
+   }
+ 
++  return store
++}
++
++export async function initializeWrappedStore(store: StoreType): Promise<StoreType> {
+   wrapStore(store, { portName: REACT_APP_REDUX_PORT })
+ 
+   try {
+--- a/src/pages/background/main.ts
++++ b/src/pages/background/main.ts
+@@ -1,4 +1,5 @@
+-import { initializeWrappedStore } from 'state'
++import { hydrateStore, initializeWrappedStore } from 'state/webExtAdapter'
++import { REACT_APP_REDUX_PORT } from 'utils/constants'
+ import { chooseIcon } from 'state/slices/iconVariant'
+ import { pushToDebugLog } from 'services/debugLog'
+ import { checkSessionReconnect } from 'services/sessionReconnectCheck'
+@@ -27,7 +28,30 @@
+ import { updateContextMenuItem } from 'services/contextMenu'
+ 
+ try {
+-  const bgStore = initializeWrappedStore().then(async store => {
++  const hydration = hydrateStore()
++  // The message that wakes this worker can arrive before wrapStore registers
++  // its listeners. Hold only the initial snapshot request across hydration.
++  const coldSnapshot = (
++    message: { type?: string; portName?: string },
++    _sender: chrome.runtime.MessageSender,
++    respond: (response: unknown) => void,
++  ): boolean => {
++    if (message?.type !== 'chromex.fetch_state' || message.portName !== REACT_APP_REDUX_PORT) {
++      return false
++    }
++    void hydration.then(
++      store => respond({ type: message.type, payload: store.getState() }),
++      () => respond({ error: 'Background Redux state hydration failed' }),
++    )
++    return true
++  }
++  chrome.runtime.onMessage.addListener(coldSnapshot)
++  const wrapped = hydration.then(store => {
++    chrome.runtime.onMessage.removeListener(coldSnapshot)
++    return initializeWrappedStore(store)
++  })
++
++  const bgStore = wrapped.then(async store => {
+     await checkSessionReconnect(store.getState, store.dispatch, getInstallReason())
+     pushToDebugLog({ message: 'Bg store was initialized', tag: 'background' })
+     const grantedPermissions = await chrome.permissions.getAll()

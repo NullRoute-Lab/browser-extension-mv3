@@ -7,6 +7,7 @@ import re
 import subprocess
 import sys
 from common import BASE, PATCHES, ROOT, UBO_COMMIT, is_sha
+from ubo_fetch import rebuild_fetch_scriptlets
 
 
 def run(args, cwd, check=True):
@@ -121,6 +122,9 @@ def prepare(source, sha):
         # A trusted behavioral probe will determine if a new upstream dependency
         # already supplies equivalent messaging; failure prevents a build.
         mode = 'equivalent-probe'
+    for patch in ('patch-worker-hydration.diff', 'patch-offscreen-response.diff'):
+        if apply_or_already(source, ROOT / patch) == 'incompatible':
+            raise ValueError(f'{patch} is incompatible; review runtime messaging')
     ci = source / '.community-ci'
     if ci.exists() or ci.is_symlink():
         raise ValueError('candidate uses the reserved community CI path')
@@ -134,6 +138,7 @@ def prepare(source, sha):
     run(['git', 'checkout', '--detach', UBO_COMMIT], ubo)
     if run(['git', 'rev-parse', 'HEAD'], ubo).stdout.strip() != UBO_COMMIT:
         raise ValueError('uBO checkout mismatch')
+    rebuild_fetch_scriptlets(ubo)
     print('Candidate prepared:', sha, '; Redux mode:', mode, '; reviewed uBO:', UBO_COMMIT)
 
 

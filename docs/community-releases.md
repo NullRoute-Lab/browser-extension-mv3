@@ -30,6 +30,14 @@ The build runs with read access. The write-capable job is restricted to the cano
 
 Every published version has four assets. `windscribe-community.zip` contains `manifest.json` at the archive root. `SHA256SUMS` covers the ZIP. `BUILD-INFO.json` records source, patches, pipeline, audit and test evidence. `CHANGELOG.md` links the upstream changes, build run and installation guide. Existing tags and assets are retained, including older releases whose embedded provenance links use the repository name at the time of publication.
 
+## Runtime overlays
+
+Preparation applies the worker hydration and offscreen response patches in both Redux integration modes. It checks the pinned uBlock resource and re-embeds the changed function in every reviewed readable Chromium ruleset which contains it. The build checks the installed Redux initial-state callback before compiling. Changed code or a changed bundle inventory requires review. The runtime patch files and the embedding code contribute to the release fingerprint. [Runtime investigation](runtime-errors.md)
+
+The reviewed security lock pins cross-spawn 7.1.0 and websocket-driver 0.8.0 for the development dependency tree. An ordinary SockJS round trip was tested with the updated WebSocket driver. Publication still requires zero critical audit findings. [cross-spawn advisory](https://github.com/advisories/GHSA-ghv9-86vm-4v8m) · [websocket-driver advisory](https://github.com/advisories/GHSA-v36f-rjg3-3v46)
+
+The offline browser suite configures the blocker in a disposable profile, verifies fetch, cancellation and DNR behavior, then closes and discards tabs during pending responses. It stops the worker and checks the first state reply. Two loopback HTTPS proxies exercise the extension's PAC and HTTP 407 handler, including route switching and disconnect. Only a temporary fixture certificate is trusted in that browser. BUILD-INFO.json records the transport counts at each simulated tab count.
+
 ## Reviewing failures and updating overlays
 
 Start with the first failing step in the run. Retry a temporary service or runner failure after availability returns. A failed security, compatibility or audit gate needs investigation before the next publication. The last published release stays available. If publication stopped after reserving a tag or uploading a draft, inspect it in Releases. Preserve it while investigating. Detection accounts for occupied revision numbers on a subsequent run.

@@ -16,6 +16,22 @@ MAX_FILES = 20000
 MAX_FILE = 128 * 1024 * 1024
 MAX_TOTAL = 600 * 1024 * 1024
 REQUIRED_ASSETS = {'windscribe-community.zip', 'SHA256SUMS', 'CHANGELOG.md', 'BUILD-INFO.json'}
+BROWSER_SMOKE = ('offline Chrome for Testing 131.0.6778.85: registered fetch scriptlet, DNR, '
+                 'inactive/discarded/closed tabs, popup, first snapshot after worker restart, '
+                 'two authenticated loopback proxy routes, disconnect and WebRTC policy')
+
+
+def benchmark_results(rows):
+    results = []
+    for row in rows:
+        counts = {k: row[k] for k in ('tabCount', 'updates', 'runtimeBroadcasts', 'tabQueries', 'tabMessages')}
+        if (any(type(n) is not int for n in counts.values()) or counts['updates'] != 20
+                or counts['runtimeBroadcasts'] != 21 or counts['tabQueries'] or counts['tabMessages']):
+            raise ValueError('Redux benchmark transport regression')
+        results.append(counts)
+    if [r['tabCount'] for r in results] != [100, 500, 1000, 3000]:
+        raise ValueError('incomplete Redux benchmark results')
+    return results
 
 
 def sha256_file(path):
@@ -205,7 +221,9 @@ def package(source, out, location_path, audit_path):
     if data['redux_integration'] not in ('reviewed-patch', 'equivalent-probed'):
         raise ValueError('invalid Redux integration mode')
     data['locations_sha256'] = sha256_file(location_path)
-    data['browser_smoke'] = 'offline Chrome for Testing 131.0.6778.85: popup, Redux, rulesets, MV3 worker restart'
+    data['browser_smoke'] = BROWSER_SMOKE
+    data['redux_benchmark'] = benchmark_results(json.loads(line) for line in
+        source_file(source, '.community-ci/benchmark.jsonl').read_text().splitlines())
     out.mkdir(parents=True, exist_ok=False)
     archive = out / 'windscribe-community.zip'
     licenses = {'LICENSE-Windscribe.txt': source_file(source, 'LICENSE'), 'LICENSE-uBOL.txt': source_file(source, 'ubo-lite-mirror/LICENSE')}
@@ -252,7 +270,11 @@ Community revision `{data['release_tag']}`. The installable file is **windscribe
 - Redux integration mode `{data['redux_integration']}` and [reviewed uBO commit `{UBO_COMMIT}`](https://github.com/Windscribe/ubo-lite/commit/{UBO_COMMIT}).
 - ZIP SHA-256 `{data['archive_sha256']}`.
 
-The transport regression suite passed. At 100, 1,000 and 3,000 simulated tabs the benchmark recorded zero tab messages and zero tab queries. The store sent 21 runtime broadcasts in each fixture (initial state and 20 updates). Lint, TypeScript, generated privacy bundles, production API configuration, manifest policy and archive checks passed. Offline Chrome for Testing 131 loaded the popup, synchronized Redux, checked filtering rulesets and restarted the MV3 worker.
+The pinned uBlock Lite `prevent-fetch` scriptlet now respects cancellation of filter-matched requests. Unmatched fetches still return the site's native promise. The popup and debug log handle initial state reads interrupted by worker startup or port closure. Offscreen operations reply on failure and release their worker listeners.
+
+The transport tests measured zero tab queries and zero tab messages at 100, 500, 1,000 and 3,000 simulated tabs. Each fixture sent 21 runtime broadcasts for initial state and 20 updates. Lint and TypeScript checks passed on the candidate. The production ZIP passed generated-asset and manifest checks. Offline Chrome exercised the registered scriptlet, a DNR rule, asynchronous tab closure and discard, and the first snapshot after a worker restart. Two authenticated loopback proxies exercised connection, switching and disconnect with WebRTC protection enabled.
+
+A line-one scriptlet stack can accompany an ordinary rejected site request. A public chart reproduced the warning on both builds. The original TradingView request and port sender remain unidentified. Live account routing and a personal chart session require separate verification. [Runtime investigation and troubleshooting]({repository}/blob/{data['pipeline_sha']}/docs/runtime-errors.md)
 
 The dependency audit reported `{json.dumps(data['audit_summary'], sort_keys=True)}`. **BUILD-INFO.json** lists distinct high-severity advisory IDs. These counts cover the dependency graph, including build tools.
 
@@ -286,8 +308,10 @@ def validate_envelope(envelope, out):
     findings = build_info.get('high_advisories')
     if not isinstance(findings, list) or len(findings) > 5000 or any(not isinstance(x, dict) or set(x) != {'package', 'advisory'} or not re.fullmatch(r'(?:@[a-zA-Z0-9._~-]+/)?[a-zA-Z0-9._~-]+', str(x.get('package', ''))) or not re.fullmatch(r'GHSA-[A-Za-z0-9-]+|npm-[0-9]+', str(x.get('advisory', ''))) for x in findings) or (audit['high'] and not findings):
         raise ValueError('invalid high-severity audit details')
-    if build_info.get('browser_smoke') != 'offline Chrome for Testing 131.0.6778.85: popup, Redux, rulesets, MV3 worker restart':
+    if build_info.get('browser_smoke') != BROWSER_SMOKE:
         raise ValueError('missing offline browser smoke evidence')
+    if benchmark_results(build_info['redux_benchmark']) != build_info['redux_benchmark']:
+        raise ValueError('unexpected benchmark evidence fields')
     if build_info.get('redux_integration') not in ('reviewed-patch', 'equivalent-probed') or not re.fullmatch(r'[0-9a-f]{64}', str(build_info.get('locations_sha256', ''))):
         raise ValueError('invalid build integration metadata')
     count = validate_zip(out / 'windscribe-community.zip', data['version'])

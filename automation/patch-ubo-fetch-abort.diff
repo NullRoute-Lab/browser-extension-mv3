@@ -1,0 +1,41 @@
+--- a/chromium/js/resources/prevent-fetch.js
++++ b/chromium/js/resources/prevent-fetch.js
+@@ -92,7 +92,20 @@
+         if ( matched === undefined || matched.length === 0 ) {
+             return context.reflect();
+         }
+-        return Promise.resolve(generateContentFn(trusted, responseBody)).then(text => {
++        // A filter match prevents the network request. Respect cancellation
++        // while producing its local response, including a throttled response.
++        const [ resource, init ] = callArgs;
++        let signal = init?.signal;
++        if ( signal === undefined && safe.Object_toString.call(resource) === '[object Request]' ) {
++            signal = resource.signal;
++        }
++        // Follow the signal independently of listeners installed by page code.
++        if ( signal != null ) {
++            try { signal = AbortSignal.any([ signal ]); }
++            catch (err) { return Promise.reject(err); }
++            if ( signal.aborted ) { return Promise.reject(signal.reason); }
++        }
++        const result = Promise.resolve(generateContentFn(trusted, responseBody)).then(text => {
+             safe.uboLog(logPrefix, `Prevented with response "${text}"`);
+             const headers = Object.assign({}, responseHeaders);
+             if ( headers['content-length'] === undefined ) {
+@@ -111,6 +124,16 @@
+             }
+             return response;
+         });
++        if ( signal == null ) { return result; }
++        let onAbort;
++        const cancelled = new Promise((_, reject) => {
++            onAbort = () => reject(signal.reason);
++            safe.addEventListener.call(signal, 'abort', onAbort, { once: true });
++            if ( signal.aborted ) { onAbort(); }
++        });
++        return Promise.race([ result, cancelled ]).finally(() => {
++            safe.removeEventListener.call(signal, 'abort', onAbort);
++        });
+     });
+ }
+ registerScriptlet(preventFetchFn, {

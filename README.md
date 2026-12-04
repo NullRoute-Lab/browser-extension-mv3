@@ -131,6 +131,9 @@ Every automated build is a prerelease because CI runs without user credentials. 
 
 ## Troubleshooting
 
+A TradingView `Failed to fetch` stack can point at uBlock Lite's generated main-world bundle. The community runtime fix preserves native fetch failures and handles cancellation when a request matches the filter. It also handles a closed port during popup initialization. The first state request wakes the MV3 worker. An inactive worker between events is normal. [Evidence, reproduction steps and limits](docs/runtime-errors.md)
+
+
 | Symptom | What to check |
 | --- | --- |
 | Blank popup or loader never finishes | Check that you selected the extracted program directory and that your Chromium version meets the manifest minimum. On the Extensions page open **Errors**, reload the card and reopen the popup. An idle MV3 worker is normal. Reproduce in a separate profile before changing a working installation. |

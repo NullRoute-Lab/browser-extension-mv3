@@ -1,0 +1,59 @@
+--- a/node_modules/@eduardoac-skimlinks/webext-redux/lib/store/Store.js
++++ b/node_modules/@eduardoac-skimlinks/webext-redux/lib/store/Store.js
+@@ -77,18 +77,14 @@
+ 
+     this.portName = portName;
+     this.readyResolved = false;
+-    this.readyPromise = new Promise(function (resolve) {
+-      return _this.readyResolve = resolve;
++    this.readyPromise = new Promise(function (resolve, reject) {
++      _this.readyResolve = resolve;
++      _this.readyReject = reject;
+     });
+     this.browserAPI = (0, _util.getBrowserAPI)();
+     this.extensionId = extensionId; // keep the extensionId as an instance variable
+ 
+-    this.initializeStore = this.initializeStore.bind(this); // We request the latest available state data to initialise our store
+-
+-    this.browserAPI.runtime.sendMessage(this.extensionId, {
+-      type: _constants.FETCH_STATE_TYPE,
+-      portName: portName
+-    }, undefined, this.initializeStore);
++    this.initializeStore = this.initializeStore.bind(this);
+     this.deserializer = deserializer;
+     this.serializedPortListener = (0, _serialization.withDeserializer)(deserializer)(function () {
+       var _this$browserAPI$runt;
+@@ -128,6 +124,33 @@
+         }
+       }
+     });
++    // A worker can stop during the initial read, or broadcast a newer full
++    // snapshot before the response arrives. Only a read is safe to retry.
++    var runtime = this.browserAPI.runtime;
++    var request = { type: _constants.FETCH_STATE_TYPE, portName: portName };
++    function requestInitialState(retried) {
++      try {
++        runtime.sendMessage(_this.extensionId, request, undefined, function (response) {
++          var lastError = runtime.lastError;
++          if (!lastError && response && response.type === request.type && response.payload != null) {
++            if (!_this.readyResolved) _this.initializeStore(response);
++            return;
++          }
++          var reason = lastError && lastError.message;
++          var closed = reason === 'The message port closed before a response was received.' ||
++            reason === 'Could not establish connection. Receiving end does not exist.' ||
++            reason === 'A listener indicated an asynchronous response by returning true, but the message channel closed before a response was received.';
++          if (closed && _this.readyResolved) return;
++          if (closed && !retried) return requestInitialState(true);
++          var error = new Error('Initial Redux state: ' + (reason || (response && response.error) || 'missing or invalid response'));
++          if (_this.readyResolved) console.error(error);
++          else _this.readyReject(error);
++        });
++      } catch (error) {
++        _this.readyReject(error);
++      }
++    }
++    requestInitialState(false);
+     this.dispatch = this.dispatch.bind(this); // add this context to dispatch
+   }
+   /**

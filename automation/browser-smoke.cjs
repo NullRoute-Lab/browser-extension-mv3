@@ -5,6 +5,8 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const puppeteer = require('puppeteer-core')
+const { certificate, checkProxy } = require('./browser-proxy.cjs')
+const { checkScriptlet, checkTabClosure } = require('./browser-runtime.cjs')
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ws-ci-browser-'))
 const extension = path.join(tmp, 'extension')
@@ -23,9 +25,10 @@ async function retry(fn, description, timeout = 45000) {
 
 async function main() {
   if (!process.env.CHROME_BINARY || !process.env.WS_EXPECTED_VERSION) throw new Error('Missing smoke-test configuration')
-  fs.cpSync('/work/build', extension, { recursive: true })
+  fs.cpSync(path.resolve('build'), extension, { recursive: true, filter: source => path.basename(source) !== '_metadata' })
   let browser
   try {
+    const { pin, tls } = certificate(tmp)
     browser = await puppeteer.launch({
       executablePath: process.env.CHROME_BINARY,
       headless: true,
@@ -34,7 +37,9 @@ async function main() {
       timeout: 60000,
       ignoreDefaultArgs: ['--disable-extensions'],
       args: [
+        `--ignore-certificate-errors-spki-list=${pin}`,
         '--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage',
+        '--host-resolver-rules=EXCLUDE localhost, EXCLUDE 127.0.0.1, MAP * ~NOTFOUND',
         '--disable-background-networking', '--no-first-run', '--no-default-browser-check',
         `--disable-extensions-except=${extension}`, `--load-extension=${extension}`,
       ],
@@ -62,8 +67,22 @@ async function main() {
       const result = await chrome.runtime.sendMessage({ type: 'chromex.fetch_state', portName: 'WS_BROWSER_EXTENSION_STORE' })
       return !!result && typeof result.payload === 'object' && result.payload !== null && result.payload.workingApi === 'windscribe.com'
     })), 'initial production Redux state')
+    await checkScriptlet(browser, page, retry)
     const rules = await page.evaluate(() => chrome.declarativeNetRequest.getEnabledRulesets())
-    assert.ok(rules.length > 0, 'no filtering rulesets enabled')
+    assert.ok(rules.includes('ublock-filters') && rules.includes('easyprivacy'))
+    const dnr = await page.evaluate(() => chrome.declarativeNetRequest.testMatchOutcome({
+      url: 'https://amazonaws.com/beacon', type: 'xmlhttprequest', initiator: 'https://www.tradingview.com',
+    }))
+    assert.ok(dnr.matchedRules.some(rule => rule.rulesetId === 'easyprivacy'))
+    // Seed a protected preference in this profile. A reconnect and worker
+    // restart must preserve both Chromium's effective policy and Redux state.
+    await page.evaluate(async () => {
+      await chrome.privacy.network.webRTCIPHandlingPolicy.set({ value: 'disable_non_proxied_udp' })
+      const reply = await chrome.runtime.sendMessage({ type: 'chromex.dispatch',
+        portName: 'WS_BROWSER_EXTENSION_STORE', payload: { type: 'webRtcEnabled/setWebRtcEnabled', payload: true } })
+      if (!reply || reply.error) throw new Error('Failed to seed WebRTC preference')
+    })
+    await checkTabClosure(browser, page, retry)
 
     // A stopped extension worker can retain its DevTools target. Observe the
     // actual MV3 running-status transitions instead of relying on target removal.
@@ -81,12 +100,20 @@ async function main() {
     await cdp.send('ServiceWorker.enable')
     await cdp.send('ServiceWorker.stopAllWorkers')
     await retry(() => stopped, 'service-worker shutdown', 20000)
-    await retry(async () => (await page.evaluate(async () => {
+    const wokeWithSnapshot = await page.evaluate(async () => {
       const result = await chrome.runtime.sendMessage({ type: 'chromex.fetch_state', portName: 'WS_BROWSER_EXTENSION_STORE' })
-      return !!result && typeof result.payload === 'object' && result.payload !== null && result.payload.workingApi === 'windscribe.com'
-    })), 'production Redux state after service-worker restart')
+      return result?.payload?.workingApi === 'windscribe.com'
+    })
+    assert.equal(wokeWithSnapshot, true, 'the first request to the cold worker must receive its snapshot')
     await retry(() => restarted, 'service-worker reactivation', 30000)
-    console.log(`Offline built-extension smoke passed: MV3 ${manifest.version}, popup and production Redux state, ${rules.length} enabled rulesets, worker stopped and reactivated`)
+    await checkProxy(browser, page, tls, retry)
+    const protectedAfterReconnect = await page.evaluate(async () => {
+      const policy = await chrome.privacy.network.webRTCIPHandlingPolicy.get({})
+      const state = await chrome.runtime.sendMessage({ type: 'chromex.fetch_state', portName: 'WS_BROWSER_EXTENSION_STORE' })
+      return policy.value === 'disable_non_proxied_udp' && state.payload.webRtcEnabled === true
+    })
+    assert.equal(protectedAfterReconnect, true)
+    console.log(`Offline MV3 ${manifest.version} passed fetch/filtering, tab closure, cold snapshot, two authenticated loopback routes, disconnect and WebRTC checks`)
   } finally {
     if (browser) await browser.close()
     fs.rmSync(tmp, { recursive: true, force: true })
