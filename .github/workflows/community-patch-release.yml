@@ -121,7 +121,7 @@ jobs:
         run: |
           curl --fail --silent --show-error --location --proto '=https' --retry 3 --max-time 180 \
             -o chrome.zip https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.59/linux64/chrome-linux64.zip
-          echo '090a50ae501264dcba9ebacf3986475a8ca4fc42c455d06e431da85bea4cca423  chrome.zip' | sha256sum --check
+          echo '90a50ae501264dcba9ebacf3986475a8ca4fc42c455d06e431da85bea4cca423  chrome.zip' | sha256sum --check
           unzip -q chrome.zip
       - name: Exercise built extension, authentication and worker restart offline on both browsers
         run: |
