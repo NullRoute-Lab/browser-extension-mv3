@@ -1,5 +1,5 @@
 diff --git a/package.json b/package.json
-index 38c91be..ca39677 100755
+index 38c91be..6cdc706 100755
 --- a/package.json
 +++ b/package.json
 @@ -125,8 +125,17 @@
@@ -17,12 +17,12 @@ index 38c91be..ca39677 100755
 +    "react-hot-loader/loader-utils": "1.4.2",
 +    "babel-loader/loader-utils": "2.0.4",
 +    "proxy-addr": "2.0.8",
-+    "websocket-driver": "0.8.0",
-+    "cross-spawn": "7.1.0"
++    "websocket-driver": "0.8.3",
++    "cross-spawn": "7.1.1"
    }
  }
 diff --git a/yarn.lock b/yarn.lock
-index 4ab4f37..cc87212 100644
+index 4ab4f37..fc2f245 100644
 --- a/yarn.lock
 +++ b/yarn.lock
 @@ -17,6 +17,15 @@
@@ -299,10 +299,10 @@ index 4ab4f37..cc87212 100644
 -  version "7.0.3"
 -  resolved "https://registry.yarnpkg.com/cross-spawn/-/cross-spawn-7.0.3.tgz#f73a85b9d5d41d045551c177e2882d4ac85728a6"
 -  integrity sha512-iRDPJKUPVEND7dHPO8rkbOnPpyDygcDFtWjpeWNCgy8WP2rXcxXL8TskReQl6OrB2G7+UJrags1q15Fudc7G6w==
-+cross-spawn@7.1.0, cross-spawn@^7.0.2, cross-spawn@^7.0.3:
-+  version "7.1.0"
-+  resolved "https://registry.yarnpkg.com/cross-spawn/-/cross-spawn-7.1.0.tgz#b19da74cccf572e2fdba839bf02b72c895dc2074"
-+  integrity sha512-/PHUIV1x/hZLpJN8KmyV2aYkT8pll4RjQ59TmhwkL/9B4HdOtlBQ2pos6iB2cfVRzpGHk3HXlRa8sdVYrPjIYw==
++cross-spawn@7.1.1, cross-spawn@^7.0.2, cross-spawn@^7.0.3:
++  version "7.1.1"
++  resolved "https://registry.npmjs.org/cross-spawn/-/cross-spawn-7.1.1.tgz#8be22fc31701a24c57d5a0f624cfce8503bac5af"
++  integrity sha512-5C1f5EJPk6MZcJQRmWrfv8T5Vo+9H/OIZTOJdrTAZlmQDeMdmZxMQD6IHJMkvmF253SajbDvJ8UHJy3xjj9tyA==
    dependencies:
      path-key "^3.1.0"
      shebang-command "^2.0.0"
@@ -318,6 +318,19 @@ index 4ab4f37..cc87212 100644
  
  css-loader@^6.6.0:
    version "6.7.1"
+@@ -4134,9 +4243,9 @@ domhandler@^4.0.0, domhandler@^4.2.0, domhandler@^4.3.1:
+     domelementtype "^2.2.0"
+ 
+ dompurify@*, dompurify@^3.4.2:
+-  version "3.4.2"
+-  resolved "https://registry.yarnpkg.com/dompurify/-/dompurify-3.4.2.tgz#f0ff81be682c485505097ba8195a058d8f575218"
+-  integrity sha512-lHeS9SA/IKeIFFyYciHBr2n0v1VMPlSj843HdLOwjb2OxNwdq9Xykxqhk+FE42MzAdHvInbAolSE4mhahPpjXA==
++  version "3.5.0"
++  resolved "https://registry.npmjs.org/dompurify/-/dompurify-3.5.0.tgz#4df6b4440b60c8ce3de64d743a11aef9fd4a2891"
++  integrity sha512-LYC0ZkE8P1V42JsRYTwMdme/2ET8SpOc5AA2eOFjP/IadvRd2fwiT4TVz5vkfy0XUx12aS2UaRkTnfVPNOv9vw==
+   optionalDependencies:
+     "@types/trusted-types" "^2.0.7"
+ 
 @@ -4228,7 +4337,7 @@ end-of-stream@^1.1.0:
    dependencies:
      once "^1.4.0"
@@ -421,6 +434,19 @@ index 4ab4f37..cc87212 100644
  tar-fs@^3.0.6:
    version "3.0.6"
    resolved "https://registry.yarnpkg.com/tar-fs/-/tar-fs-3.0.6.tgz#eaccd3a67d5672f09ca8e8f9c3d2b89fa173f217"
+@@ -8740,9 +8872,9 @@ typeson@^6.0.0, typeson@^6.1.0:
+   integrity sha512-6FTtyGr8ldU0pfbvW/eOZrEtEkczHRUtduBnA90Jh9kMPCiFNnXIon3vF41N0S4tV1HHQt4Hk1j4srpESziCaA==
+ 
+ ua-parser-js@^1.0.32:
+-  version "1.0.32"
+-  resolved "https://registry.yarnpkg.com/ua-parser-js/-/ua-parser-js-1.0.32.tgz#786bf17df97de159d5b1c9d5e8e9e89806f8a030"
+-  integrity sha512-dXVsz3M4j+5tTiovFVyVqssXBu5HM47//YSOeZ9fQkdDKkfzv2v3PP1jmH6FUyPW+yCSn7aBVK1fGGKNhowdDA==
++  version "1.0.33"
++  resolved "https://registry.npmjs.org/ua-parser-js/-/ua-parser-js-1.0.33.tgz#f21f01233e90e7ed0f059ceab46eb190ff17f8f4"
++  integrity sha512-RqshF7TPTE0XLYAqmjlu5cLLuGdKrNu9O1KLA/qp39QtbZwuzwv1dT46DZSopoUMsYgXpB3Cv8a03FI8b74oFQ==
+ 
+ unbox-primitive@^1.0.2:
+   version "1.0.2"
 @@ -8872,12 +9004,11 @@ walker@^1.0.8:
    dependencies:
      makeerror "1.0.12"
@@ -478,10 +504,10 @@ index 4ab4f37..cc87212 100644
 -  version "0.7.4"
 -  resolved "https://registry.yarnpkg.com/websocket-driver/-/websocket-driver-0.7.4.tgz#89ad5295bbf64b480abcba31e4953aca706f5760"
 -  integrity sha512-b17KeDIQVjvb0ssuSDF2cYXSg2iztliJ4B9WdsuB6J952qCPKmnVq4DyW5motImXHDC1cBT/1UezrJVsKw5zjg==
-+websocket-driver@0.8.0, websocket-driver@>=0.5.1, websocket-driver@^0.7.4:
-+  version "0.8.0"
-+  resolved "https://registry.yarnpkg.com/websocket-driver/-/websocket-driver-0.8.0.tgz#6701084cbf675d1d052bee12e5a7bdfa10dbb3f6"
-+  integrity sha512-upjjWCo/1ZysdZ3rMvXXUDk9PmbYne+wSD1t78HAvIvjmR+avda0MsLWhtkn5PW8Ht34EXhhWF6OseWJ8nTGlg==
++websocket-driver@0.8.3, websocket-driver@>=0.5.1, websocket-driver@^0.7.4:
++  version "0.8.3"
++  resolved "https://registry.npmjs.org/websocket-driver/-/websocket-driver-0.8.3.tgz#02a073a346347514bfe977e95c5aaed6ca322fa5"
++  integrity sha512-p8+UX0d2H+gKfbaHOhr201sNQ/+vmkCULSGqRJp5pOxzOG8KKGnbuzqDuhoPqnKNC/vgM1c0COdMKSTjasDNpA==
    dependencies:
      http-parser-js ">=0.5.1"
      safe-buffer ">=5.1.0"

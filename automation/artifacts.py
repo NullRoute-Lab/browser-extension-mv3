@@ -16,9 +16,10 @@ MAX_FILES = 20000
 MAX_FILE = 128 * 1024 * 1024
 MAX_TOTAL = 600 * 1024 * 1024
 REQUIRED_ASSETS = {'windscribe-community.zip', 'SHA256SUMS', 'CHANGELOG.md', 'BUILD-INFO.json'}
-BROWSER_SMOKE = ('offline Chrome for Testing 131.0.6778.85: registered fetch scriptlet, DNR, '
+BROWSER_SMOKE = ('offline Chrome for Testing 131.0.6778.85 and 159.0.8154.59: registered fetch scriptlet, DNR, '
                  'inactive/discarded/closed tabs, popup, first snapshot after worker restart, '
-                 'two authenticated loopback proxy routes, disconnect and WebRTC policy')
+                 'offscreen recreation, stalled and rejected probes, IP fallback, '
+                 'three authenticated loopback routes, disconnect/reconnect and WebRTC policy')
 
 
 def benchmark_results(rows):
@@ -90,6 +91,8 @@ def scan_tree(root):
 def policy_check(manifest, version, names):
     if not isinstance(manifest, dict) or manifest.get('manifest_version') != 3 or manifest.get('version') != version:
         raise ValueError('not the expected MV3 manifest/version')
+    if manifest.get('version_name', version) != version:
+        raise ValueError('unexpected display version')
     policy = json.loads((ROOT / 'permission-policy.json').read_text())
     for key, value in policy.items():
         actual = manifest.get(key, [] if isinstance(value, list) else None)
@@ -106,7 +109,8 @@ def policy_check(manifest, version, names):
         if key not in manifest or key not in reviewed or manifest[key] != reviewed[key]:
             raise ValueError('manifest field needs review: ' + key)
     required = {'manifest.json', 'backgroundScripts.js', 'background.bundle.js', 'popup.html',
-                'offscreenHub.html', 'js/background.js', '_locales/en/messages.json', 'LICENSE-Windscribe.txt', 'LICENSE-uBOL.txt'}
+                'offscreenHub.html', 'offscreenHub.bundle.js', 'checkIp.worker.js',
+                'popup.bundle.js', 'debugLog.bundle.js', 'js/background.js', '_locales/en/messages.json', 'LICENSE-Windscribe.txt', 'LICENSE-uBOL.txt'}
     required.add(str(manifest.get('background', {}).get('service_worker', '')).lstrip('/'))
     required.add(str(manifest.get('action', {}).get('default_popup', '')).lstrip('/'))
     required.update(str(x).lstrip('/') for x in manifest.get('icons', {}).values())
@@ -270,11 +274,11 @@ Community revision `{data['release_tag']}`. The installable file is **windscribe
 - Redux integration mode `{data['redux_integration']}` and [reviewed uBO commit `{UBO_COMMIT}`](https://github.com/Windscribe/ubo-lite/commit/{UBO_COMMIT}).
 - ZIP SHA-256 `{data['archive_sha256']}`.
 
-The pinned uBlock Lite `prevent-fetch` scriptlet now respects cancellation of filter-matched requests. Unmatched fetches still return the site's native promise. The popup and debug log handle initial state reads interrupted by worker startup or port closure. Offscreen operations reply on failure and release their worker listeners.
+The offscreen worker still triggers proxy authentication over HTTPS. Its fetch, worker and message now have deadlines. A failed warm-up leaves the primary, backup and dynamic IP checks available. Only a valid IP response can satisfy verification. The browser can still report an address-space rejection. The original trigger remains unknown.
 
-The transport tests measured zero tab queries and zero tab messages at 100, 500, 1,000 and 3,000 simulated tabs. Each fixture sent 21 runtime broadcasts for initial state and 20 updates. Lint and TypeScript checks passed on the candidate. The production ZIP passed generated-asset and manifest checks. Offline Chrome exercised the registered scriptlet, a DNR rule, asynchronous tab closure and discard, and the first snapshot after a worker restart. Two authenticated loopback proxies exercised connection, switching and disconnect with WebRTC protection enabled.
+The 407 handler checks active route hosts and omits credentials and request details from diagnostics. Superseded route checks stop retrying. Rejected API requests release their timers. Keyboard shortcuts reuse the existing throttle dependency. The build retains the popup and debug-log wake-up fixes and uBlock Lite fetch cancellation behavior.
 
-A line-one scriptlet stack can accompany an ordinary rejected site request. Public chart tests reproduced the fetch rejection on both builds and with extensions disabled. The guest control recorded a CORS failure at TradingView’s news service. The original TradingView request and port sender remain unidentified. Live account routing and a personal chart session require separate verification. [Runtime investigation and troubleshooting]({repository}/blob/{data['pipeline_sha']}/docs/runtime-errors.md)
+Initial state and 20 Redux updates produced 21 runtime messages with zero tab queries or sends at 100, 500, 1,000 and 3,000 simulated tabs. Lint, TypeScript, generated-script and manifest checks passed. Offline Chrome 131 and 159 exercised filtering, TradingView scriptlets, tab closure, worker restart, offscreen recreation, stalled and rejected probes, fallback, allowlisting, route switching and reconnect with WebRTC protection. The three authenticated proxies used local fixtures. [Runtime investigation]({repository}/blob/{data['pipeline_sha']}/docs/runtime-errors.md) · [Source decision and dependency review]({repository}/blob/{data['pipeline_sha']}/docs/community-releases.md)
 
 The dependency audit reported `{json.dumps(data['audit_summary'], sort_keys=True)}`. **BUILD-INFO.json** lists distinct high-severity advisory IDs. These counts cover the dependency graph, including build tools.
 

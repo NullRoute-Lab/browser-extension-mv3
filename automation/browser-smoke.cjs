@@ -44,6 +44,9 @@ async function main() {
         `--disable-extensions-except=${extension}`, `--load-extension=${extension}`,
       ],
     })
+    const version = await browser.version()
+    console.log('Offline browser:', version)
+    if (process.env.WS_EXPECTED_BROWSER) assert.equal(version.split('/')[1], process.env.WS_EXPECTED_BROWSER)
     const worker = await browser.waitForTarget(
       target => target.type() === 'service_worker' && /^chrome-extension:\/\/[a-p]{32}\/backgroundScripts\.js$/.test(target.url()),
       { timeout: 60000 },
@@ -113,7 +116,7 @@ async function main() {
       return policy.value === 'disable_non_proxied_udp' && state.payload.webRtcEnabled === true
     })
     assert.equal(protectedAfterReconnect, true)
-    console.log(`Offline MV3 ${manifest.version} passed fetch/filtering, tab closure, cold snapshot, two authenticated loopback routes, disconnect and WebRTC checks`)
+    console.log(`Offline MV3 ${manifest.version} passed fetch/filtering, tab closure, cold snapshot, offscreen recreation, stalled and rejected probes, IP fallback, three authenticated loopback routes, disconnect/reconnect and WebRTC checks`)
   } finally {
     if (browser) await browser.close()
     fs.rmSync(tmp, { recursive: true, force: true })

@@ -1,5 +1,32 @@
 # Investigating fetch and message-port errors
 
+## Offscreen network errors and IP checks
+
+An error for `https://nosslscribe.com/` in `offscreenHub.html` belongs to the extension's own worker. [Upstream history](https://github.com/Windscribe/browser-extension-mv3/commit/211269af2460ad1a7b889f04a650b7134fd0ea9b) identifies this as a way to trigger HTTP 407 authentication before IP checks. The request uses HTTPS despite its legacy name. The PAC normally proxies it. The older `proxyAuth/offscreen/checkIpOffscreen.js` files have no active entry point. The build copies `offscreenActions/checkIp.worker.js` and uses the shared offscreen hub.
+
+**What failed.** In wsfix.2 the worker already caught ordinary fetch rejections and posted a result. A prompt network rejection could still be followed by successful verification. A stalled request or response body, a dead worker or an unanswered message could instead stall all callers. A rejected message could skip the IP checks entirely. The hub's creation promise could also stay rejected and break later setup. The previous Redux change runs in a different path.
+
+**What Chromium reported.** [Blink's error formatter](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/platform/loader/cors/cors_error_string.cc) calls this `InvalidLocalNetworkAccess`. Chromium [classifies proxied and cached-from-proxy transports as unknown](https://github.com/chromium/chromium/blob/main/services/network/public/cpp/ip_address_space_util.cc). A [required-space mismatch](https://github.com/chromium/chromium/blob/main/services/network/local_network_access_checker.cc) or [a change during one request](https://github.com/chromium/chromium/blob/main/services/network/local_network_access_url_loader_interceptor.cc) can produce the same diagnostic. A public-to-unknown mismatch alone does not establish a private DNS answer, a missing CORS header or a failed VPN. All-host permission was already present.
+
+In a direct, credential-free check, the host resolved to public addresses and returned HTTP 200 over verified TLS without redirect. This says nothing conclusive about proxy-side DNS or a previous connection. In fresh Vivaldi 8.3 (Chromium 156.0.8078.151) and Chrome for Testing 159.0.8154.59 profiles, the wsfix.2 and official Chrome 4.3.2 workers both authenticated through loopback HTTPS proxies. Ordinary requests succeeded. A separate worker control setting `targetAddressSpace` to `public` on the same proxied URL produced the exact public-to-unknown message in both browsers. Neither build sets that option. The original trigger remains unknown. A route or cache transition is a hypothesis. The fix bounds the failure and leaves the browser's own diagnostic visible.
+
+**Community behavior from wsfix.3.** A shared setup check can recreate the offscreen document. The authentication worker sends an uncached GET and reports only a status as soon as response headers arrive. It aborts after 3 seconds. The hub ends a stalled worker after 3.5 seconds and releases all listeners. The sender waits at most 4 seconds for setup and reply combined under normal timer scheduling. Concurrent callers share pending warm-up work. Each new batch gets its own worker, with no background polling or keepalive. After explicitly switching to direct mode there is no proxy challenge to trigger.
+
+Only a successful HTTP response containing a valid IP can satisfy verification. Checks use fresh requests to `checkip.windscribe.com`, then `checkip.cdn8088.com`, then the dynamically discovered domain. Each fetch and the DoH lookup have separate 3-second deadlines. A superseded route must not complete the previous connection or continue its fallback chain. Exhaustion returns the original `NO_IP` sentinel to connection error handling. An IP response alone cannot establish exit region or complete leak protection. [Offscreen overlay](../automation/patch-offscreen-response.diff) · [Proxy overlay](../automation/patch-proxy-auth.diff)
+
+**Troubleshooting.** Compare the browser error with the extension debug log and the resulting route. A probe warning followed by a valid IP differs from three failed verification attempts. Fetch hides the difference between many DNS, TCP, TLS and policy rejections behind a TypeError. The log therefore distinguishes network, HTTP, abort, timeout, setup, worker and port failures without guessing at the underlying network cause. In a disposable profile, compare direct, connected and switched routes. Record only version, stage, elapsed time, HTTP status or browser error class, and whether the expected route worked. Keep credentials, IPs, URLs, response bodies, raw network captures and personal logs private. Leave TLS, CORS and Local Network Access protections enabled.
+
+## December 2026 regression evidence
+
+| Check | Result |
+| --- | --- |
+| Browser integration | Isolated Vivaldi 156 and Chrome for Testing 131 and 159 passed popup, TradingView scriptlet, DNR, discard/close, cold worker snapshot and WebRTC checks. The proxy fixture removed the hub, withheld probe headers, reset another probe, returned a primary HTTP 503 and verified distinct IP responses after switching and reconnecting. |
+| Verification | Tests inject network and policy rejections, port closure, worker startup and delivery errors, deadlines, late replies and failed document creation. Invalid IPs and failed endpoints never count as a successful probe. Origin challenges and unrelated proxy hosts receive no credentials. |
+| Simulated tabs | A harness ran the compiled Redux transport from each background bundle. Initial state plus 20 updates produced 21 runtime messages for each build. Both public 4.3.1 and Chrome store 4.3.2 attempted 21,000 tab sends at 1,000 tabs and 63,000 at 3,000. The wsfix.2 and wsfix.3 transports each made zero tab queries and sends. |
+| Real tabs | Two disposable Vivaldi transport runs with 1,000 tabs and three updates each recorded zero tab sends and zero channel openings. Most fixture tabs were discarded. The transport is unchanged across community revisions. These counts measure fan-out. Whole-desktop latency was outside the fixture. |
+
+The proxy fixtures use synthetic credentials, loopback HTTPS servers and documentation addresses. They do not authenticate a Windscribe account. The separate upstream end-to-end suite passed initialization and signup navigation, then stopped at its test-account requirement. The production session was excluded.
+
 ## TradingView and the uBlock filters scriptlet
 
 Windscribe copies the Chromium rulesets from its pinned uBlock Origin Lite mirror into the extension. Webpack minifies the result. The function and hostname tables in the readable main-world `ublock-filters.js` select `prevent-fetch(doubleclick)` on TradingView. The other main-world rule selected there handles clipboard writes. In the fetch wrapper, an unmatched request returns the underlying fetch promise directly. A network failure, cancellation, or another filter can therefore leave this bundle in the stack of a rejection raised in page code. A line number of one identifies the bundle. Identifying the original request also requires network evidence. [Pinned scriptlet source](https://github.com/Windscribe/ubo-lite/blob/7ec4565b320a19b19583ce03ab1a26f493dee52f/chromium/js/resources/prevent-fetch.js) · [Generated hostname and argument tables](https://github.com/Windscribe/ubo-lite/blob/7ec4565b320a19b19583ce03ab1a26f493dee52f/chromium/rulesets/scripting/scriptlet/main/ublock-filters.js)
@@ -18,7 +45,7 @@ The worker now accepts its initial Redux snapshot request during hydration. Exte
 
 For a recurring warning, record which view emitted it and whether the popup showed current state. Closing a tab, discarding it or reloading an unpacked extension can end an asynchronous exchange. Repeated failures while the popup remains open, a blank popup, or a stale connection indicator warrant a separate report. Preserve the failing state until you have recorded these details.
 
-## Validation scope
+## Earlier wsfix.2 validation scope
 
 | Check | Result and scope |
 | --- | --- |

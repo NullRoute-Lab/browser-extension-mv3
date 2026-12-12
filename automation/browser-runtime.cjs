@@ -107,13 +107,15 @@ async function checkTabClosure(browser, popup, retry) {
       if (action === 'discard') return chrome.tabs.discard(id)
       await chrome.tabs.remove(id)
     }, id, action)
-    await popup.waitForFunction(() => typeof window.fixturePortError === 'string')
-    const message = await popup.evaluate(() => window.fixturePortError)
-    assert.match(message, /(?:message (?:port|channel) closed before a response was received|tab was closed)/i)
+    // Chrome 159 can retain the channel while the tab is discarded. Confirm
+    // the discard, then close the tab and require a real disconnection.
     if (action === 'discard') {
       assert.equal(discarded.discarded, true)
       await popup.evaluate(id => chrome.tabs.remove(id), discarded.id)
     }
+    await popup.waitForFunction(() => typeof window.fixturePortError === 'string')
+    const message = await popup.evaluate(() => window.fixturePortError)
+    assert.match(message, /(?:message (?:port|channel) closed before a response was received|tab was closed)/i)
   }
 }
 

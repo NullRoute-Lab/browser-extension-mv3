@@ -1,0 +1,120 @@
+diff --git a/src/pages/background/eventHandlers/authRequiredHandler.ts b/src/pages/background/eventHandlers/authRequiredHandler.ts
+index e19ff78..e0ff5e0 100644
+--- a/src/pages/background/eventHandlers/authRequiredHandler.ts
++++ b/src/pages/background/eventHandlers/authRequiredHandler.ts
+@@ -7,24 +7,33 @@ export function authRequiredHandler(bgStore: Promise<StoreType>) {
+     callback?: (response: chrome.webRequest.BlockingResponse) => void,
+   ): Promise<void> => {
+     if (!callback) return
++    const host = details.challenger?.host?.toLowerCase()
++    if (details.statusCode !== 407 || !details.isProxy || !host) return callback({})
+ 
+-    const store = await bgStore
+-
+-    const { username, password } = store.getState().serverCredentials
+-
+-    if (!username || !password || details.statusCode !== 407) {
+-      callback({})
+-    } else {
+-      await pushToDebugLog({
+-        message: 'onAuthRequired handler run',
+-        data: JSON.stringify({
+-          username,
+-          details,
+-        }),
+-      })
+-      callback({
+-        authCredentials: { username: atob(username), password: atob(password) },
++    let response: chrome.webRequest.BlockingResponse = {}
++    try {
++      const { proxy, autopilot, serverCredentials } = (await bgStore).getState()
++      const { username, password } = serverCredentials
++      const matches = (entry: { hostname: string }) => entry.hostname.toLowerCase() === host
++      const configured =
++        proxy.hosts?.some(matches) ||
++        (autopilot.autopilotSelected &&
++          autopilot.cruiseControlList?.some(route => route.hosts.some(matches)))
++      if (
++        configured &&
++        (proxy.status === 'on' || proxy.status === 'connecting') &&
++        username &&
++        password
++      ) {
++        response = { authCredentials: { username: atob(username), password: atob(password) } }
++      }
++    } catch {
++      void pushToDebugLog({
++        message: 'Proxy credentials unavailable',
++        tag: 'background',
++        level: 'WARN',
+       })
+     }
++    callback(response)
+   }
+ }
+diff --git a/src/services/proxyConfig/proxyConfig.ts b/src/services/proxyConfig/proxyConfig.ts
+index b365efd..1bcc618 100644
+--- a/src/services/proxyConfig/proxyConfig.ts
++++ b/src/services/proxyConfig/proxyConfig.ts
+@@ -201,28 +201,25 @@ export const connect = async (
+       })
+       throw Error('No internet connection')
+     }
+-    chrome.proxy.settings.set({ value: config, scope: 'regular' })
+-    await pushToDebugLog({
+-      data: {
+-        hosts,
+-        allowlist,
+-        proxyPort,
+-        cruiseControlList,
+-        workingApi,
+-      },
+-      message: 'pac_script config',
+-    })
+-
++    // Make the PAC hosts available to the 407 responder before any new
++    // request can reach the proxy. Wait for the PAC before probing the route.
+     dispatch(setProxy(hosts))
++    const route = getState().proxy.hosts
++    await chrome.proxy.settings.set({ value: config, scope: 'regular' })
+ 
+-    if (getState().proxy.status === 'disconnecting') throw Error('Disconnecting')
++    const isCurrent = () => {
++      const active = getState().proxy
++      return active.hosts === route && (active.status === 'on' || active.status === 'connecting')
++    }
++    if (!isCurrent()) return
+     if (!getState().isOnline) {
+       pushToDebugLog({
+         message: 'No internet connection, aborting - before ip is checked',
+       })
+       throw Error('No internet connection')
+     }
+-    const ip = await checkIp()
++    const ip = await checkIp({ isCurrent })
++    if (!isCurrent()) return
+ 
+     dispatch(setCurrentIp({ currentIp: ip, isOnline: getState().isOnline }))
+     if (ip === NO_IP && getState().isOnline) {
+@@ -388,7 +385,7 @@ export const disconnect = async (
+     rules: {},
+   }
+ 
+-  chrome.proxy.settings.set({ value: config, scope: 'regular' })
++  await chrome.proxy.settings.set({ value: config, scope: 'regular' })
+ 
+   // set status to off early, no need to wait for check ip call
+   dispatch(setStatus('off'))
+@@ -410,7 +407,11 @@ export const disconnect = async (
+     dispatch(setCurrentDataCenter(updatedDataCenter as DataCenter))
+   }
+ 
+-  const ip = await checkIp()
++  // A direct connection cannot issue a proxy challenge. Do not retry
++  // direct IP lookups through a newly connected route.
++  const isCurrent = () => getState().proxy.status === 'off'
++  const ip = await checkIp({ direct: true, isCurrent })
++  if (!isCurrent()) return
+ 
+   dispatch(setCurrentIp({ currentIp: ip, isOnline: getState().isOnline }))
+ 

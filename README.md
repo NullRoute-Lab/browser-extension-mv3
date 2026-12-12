@@ -8,6 +8,12 @@ NullRoute-Lab maintains an unofficial performance fork of Windscribe's Manifest 
 
 [Installation in Vivaldi](#install-in-vivaldi) · [Chrome and Chromium](#install-in-chrome-and-other-chromium-browsers) · [Updates and rollback](#update-an-existing-unpacked-installation) · [Performance investigation](#why-this-project-exists) · [Release automation](#how-community-releases-are-built) · [Troubleshooting](#troubleshooting)
 
+## December 2026 update
+
+**[v4.3.1-wsfix.3](https://github.com/NullRoute-Lab/browser-extension-mv3/releases/tag/v4.3.1-wsfix.3)** preserves the large-tab fix and bounds the offscreen proxy authentication request. A stalled worker or a lost message can no longer prevent the IP checks from starting indefinitely. The extension restricts proxy credentials to recognized active route hosts. No permissions were added.
+
+Chrome and Edge both distributed 4.3.2 by December 12. Neither signed package's source revision was available on the official MV3 repository. Both still broadcast Redux updates to every tab. The community manifest stays at **4.3.1**. [Store package comparison and source decision](docs/community-releases.md#december-12-2026-source-decision) · [Offscreen investigation and test results](docs/runtime-errors.md)
+
 ## Install in Vivaldi
 
 1. Open the [NullRoute-Lab Releases page](https://github.com/NullRoute-Lab/browser-extension-mv3/releases). Choose a tag compatible with your browser and read its changelog, audit results and known limitations. In `v4.3.1-wsfix.1`, **4.3.1** identifies Windscribe's upstream version and **wsfix.1** identifies the first community revision for that version. The 4.3.1 manifest requires Chromium 122 or later. In Vivaldi, `vivaldi://about` shows your Chromium version.
@@ -43,7 +49,7 @@ NullRoute-Lab maintains an unofficial performance fork of Windscribe's Manifest 
 | Browser | Evidence for this fork |
 | --- | --- |
 | Vivaldi on Linux | The original patched build was tested in native Vivaldi with a restored session, a signed-in connection and a normal restart. Each downloadable prerelease needs its own checks. |
-| Chrome for Testing | The 4.3.1 community release passed an offline smoke test on Chrome for Testing 131.0.6778.85, including the popup, Redux, filtering rulesets and MV3 worker restart. |
+| Chrome for Testing | The wsfix.3 candidate passed offline tests on 131.0.6778.85 and 159.0.8154.59, including the popup, filtering, worker restart and authenticated loopback proxies. |
 | Desktop Google Chrome and other compatible Chromium browsers | Expected where the manifest requirements and extension APIs are supported. Signed-in behavior across Chrome Stable, Edge and other Chromium distributions has not been independently verified here. |
 | Firefox | The published ZIP targets Chromium. This fork does not distribute a tested Firefox build. |
 
@@ -58,6 +64,10 @@ NullRoute-Lab maintains an unofficial performance fork of Windscribe's Manifest 
 5. **If validation fails**, quit the browser normally. Move the candidate program folder to a fresh unused name. Move the saved original program folder back to its exact previous absolute path, then restart and check the ID and route. This restores program files only. It cannot reverse an account change or a storage migration performed by the new version.
 
 Chromium derives an unpacked extension's ID from its manifest public key when present, or otherwise from its path. Moving the program to a different permanent folder or changing its manifest identity can result in a new ID. The browser will then see a separate extension with separate settings and authentication. Keeping both the path and original manifest identity offers the best chance of retaining access. Existing sessions can also expire independently. Leave release manifests and browser storage as supplied. [Chrome manifest identity](https://developer.chrome.com/docs/extensions/reference/manifest/key)
+
+### Staged atomic updates on Linux
+
+If a local update was prepared with a verified directory-exchange helper, keep the separate program-only backup. Run the helper's `verify` command before activation. At a convenient time, pause sensitive requests, run its `update` command, then immediately click **Reload** once on the existing extension card. A full browser restart is normally unnecessary. Reload can briefly interrupt the proxy. Check the ID, preferences, connection and exit route before resuming activity. For rollback, run the same helper with `rollback` and reload the same card once. Do not remove the extension or clear browser data. The helper is specific to one installation and stays outside the release ZIP.
 
 ### Linux terminal alternative for replacing the program directory
 
@@ -116,7 +126,7 @@ For a new candidate, the pipeline:
 
 1. Checks out the selected upstream revision and checks compatibility with the reviewed performance fix, permission baseline and pinned uBlock Origin Lite integration. A candidate that appears to implement an equivalent transport must pass its behavioral tests.
 2. Obtains fresh public Windscribe location metadata for the generated privacy scripts. CI needs no Windscribe login, account-specific export or personal browser data.
-3. Installs locked dependencies, audits them, then builds and tests offline in isolation. Checks include the extension-page regression suite, simulated workloads up to 3,000 tabs, lint, TypeScript, generated assets, production API configuration, manifest permissions and filtering resources. An offline Chrome smoke test loads the finished extension and stops and wakes its MV3 worker.
+3. Installs locked dependencies, audits them, then builds and tests offline in isolation. Checks include the extension-page regression suite, simulated workloads up to 3,000 tabs, lint, TypeScript, generated assets, production API configuration, manifest permissions and filtering resources. Offline Chrome 131 and 159 profiles load the finished extension, stop and wake its MV3 worker and exercise three synthetic proxy routes.
 4. Gives a separate publishing job the verified artifact. A new tag and prerelease identify the upstream version and community revision. **Assets** includes the ready-to-extract ZIP, SHA256SUMS, BUILD-INFO.json and CHANGELOG.md. The release identifies the exact source and patch revisions and links to the Actions run.
 
 An incompatible change or a failed required check blocks publication. The previous release stays available for download. Maintainers review failures before changing an overlay or security baseline. [Release controls and maintenance guide](docs/community-releases.md)
@@ -125,11 +135,13 @@ An incompatible change or a failed required check blocks publication. The previo
 
 The extension can control the browser proxy and has broad host permissions for filtering and privacy features. An HTTPS browser proxy routes eligible browser requests, subject to allowlists and browser behavior. A system-wide VPN operates at the OS networking layer and can cover other applications. Test each route and privacy feature relevant to your use.
 
-For **v4.3.1-wsfix.1**, the build-time dependency audit recorded **0 critical, 340 high, 200 moderate and 68 low** finding occurrences. BUILD-INFO.json lists the high-severity advisories by package. For example, `webpack-dev-middleware` belongs to the development server, while the extension itself imports `ua-parser-js` for browser detection. Both appear in the high-severity list. Package presence and occurrence counts alone do not establish whether the affected code path is reachable in the shipped ZIP. The pipeline blocks incomplete audits and critical findings. [Release evidence](https://github.com/NullRoute-Lab/browser-extension-mv3/releases/tag/v4.3.1-wsfix.1)
+The December 12 candidate audit reported 0 critical and 336 high occurrences across 80 high advisory IDs. The report includes development tools. Zod remains in compiled code and needs separate compatibility review. The candidate updates the browser parser and newsfeed sanitizer, removes the full Lodash bundle from the service worker and updates two tool dependencies. A clean critical count cannot establish safety. See the [exposure review](docs/community-releases.md#dependency-exposure-and-reproducibility) and the release's BUILD-INFO.json.
 
 Every automated build is a prerelease because CI runs without user credentials. In a test profile, verify sign-in, exit location, disconnect/reconnect, WebRTC exposure, allowlist behavior, filtering on a controlled test page and the privacy settings you depend on. Repeat after restarting the browser. A successful offline smoke test or IP check cannot establish complete leak protection.
 
 ## Troubleshooting
+
+An address-space warning for `nosslscribe.com` in `offscreenHub.html` concerns the extension's authentication probe. The browser may still report that failure. Check whether the subsequent IP verification succeeded and confirm the actual route. Do not disable browser security controls. [Evidence, limits and diagnostics](docs/runtime-errors.md#offscreen-network-errors-and-ip-checks)
 
 A TradingView `Failed to fetch` stack can point at uBlock Lite's generated main-world bundle. The community runtime fix preserves native fetch failures and handles cancellation when a request matches the filter. It also handles a closed port during popup initialization. The first state request wakes the MV3 worker. An inactive worker between events is normal. [Evidence, reproduction steps and limits](docs/runtime-errors.md)
 

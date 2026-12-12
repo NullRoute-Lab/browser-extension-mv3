@@ -1,52 +1,276 @@
+diff --git a/src/pages/background/eventHandlers/startupHandler.ts b/src/pages/background/eventHandlers/startupHandler.ts
+index ce1ba2f..1d92369 100644
+--- a/src/pages/background/eventHandlers/startupHandler.ts
++++ b/src/pages/background/eventHandlers/startupHandler.ts
+@@ -5,7 +5,6 @@ import { connect, disconnect, connectToAutopilot } from 'services/proxyConfig'
+ import { fetchNotifications } from 'state/slices/newsfeed'
+ import { initializeUserAgentsList, setOriginalUserAgent } from 'state/slices/userAgent'
+ import { enableOrDisableUblock } from 'services/detectUblock'
+-import { setupOffscreenDocument } from 'services/offscreenActions/offscreenController'
+ import { setIsOnline } from 'state/slices/isOnline'
+ import { chooseIcon } from 'state/slices/iconVariant'
+ import { webshareNoOpScriptId } from 'utils/constants'
+@@ -20,8 +19,6 @@ export function startupHandler(bgStore: Promise<StoreType>) {
+       store.dispatch(setIsOnline(navigator.onLine))
+       store.dispatch(chooseIcon())
+ 
+-      await setupOffscreenDocument('offscreenHub.html', [chrome.offscreen.Reason.IFRAME_SCRIPTING])
+-
+       if (!store.getState().connection.autoConnect) {
+         await disconnect(store.getState, store.dispatch, false)
+         return
+diff --git a/src/services/detectUblock/index.ts b/src/services/detectUblock/index.ts
+index 2d9a8f7..1736e78 100644
+--- a/src/services/detectUblock/index.ts
++++ b/src/services/detectUblock/index.ts
+@@ -140,26 +140,17 @@ const enableOrDisableUblock = async (blockLists: string[], store: StoreType): Pr
+   const currentUblock = await detectUblock()
+ 
+   const authHash = store.getState().session.sessionData?.session_auth_hash
+-  if (!authHash) {
+-    await chrome.runtime.sendMessage<Message>({
+-      target: 'offscreen',
+-      type: 'applyBlockerSettings',
+-      data: [],
+-    })
+-    return
+-  }
+-
+-  if (currentUblock.status === 'enabled') {
++  try {
+     await chrome.runtime.sendMessage<Message>({
+       target: 'offscreen',
+       type: 'applyBlockerSettings',
+-      data: [],
++      data: !authHash || currentUblock.status === 'enabled' ? [] : blockLists,
+     })
+-  } else {
+-    await chrome.runtime.sendMessage<Message>({
+-      target: 'offscreen',
+-      type: 'applyBlockerSettings',
+-      data: blockLists,
++  } catch {
++    void pushToDebugLog({
++      message: 'Offscreen blocker settings delivery failed',
++      tag: 'background',
++      level: 'ERROR',
+     })
+   }
+ }
+diff --git a/src/services/offscreenActions/checkIp.worker.js b/src/services/offscreenActions/checkIp.worker.js
+index f166461..9062065 100644
+--- a/src/services/offscreenActions/checkIp.worker.js
++++ b/src/services/offscreenActions/checkIp.worker.js
+@@ -1,22 +1,24 @@
+-self.onmessage = function (event) {
+-  if (event.data === 'nossl_call') {
+-    fetch('https://nosslscribe.com')
+-      .then(res => {
+-        return res.text()
+-      })
+-      .then(res =>
+-        self.postMessage({
+-          error: null,
+-          data: JSON.stringify(res),
+-          message: 'fetched nosslscribe.com',
+-        }),
+-      )
+-      .catch(err => {
+-        self.postMessage({
+-          error: JSON.stringify(err),
+-          data: null,
+-          message: err.toString(),
+-        })
+-      })
++// Trigger a possible proxy challenge before the service worker checks the IP.
++// The response body is neither an address nor evidence of a working route.
++self.onmessage = async function (event) {
++  if (event.data !== 'nossl_call') return
++
++  const controller = new AbortController()
++  const timer = setTimeout(() => controller.abort(), 3000)
++  let status
++  try {
++    const response = await fetch('https://nosslscribe.com', {
++      signal: controller.signal,
++      cache: 'no-store',
++    })
++    status = response.ok ? 'ok' : 'http'
++  } catch (error) {
++    // Fetch exposes network and browser policy rejections alike as TypeError.
++    if (controller.signal.aborted) status = 'timeout'
++    else if (error?.name === 'AbortError') status = 'aborted'
++    else status = error instanceof TypeError ? 'network' : 'worker'
++  } finally {
++    clearTimeout(timer)
+   }
++  self.postMessage({ status })
+ }
+diff --git a/src/services/offscreenActions/offscreenController.ts b/src/services/offscreenActions/offscreenController.ts
+index 5cef3a4..80aeb6f 100644
+--- a/src/services/offscreenActions/offscreenController.ts
++++ b/src/services/offscreenActions/offscreenController.ts
+@@ -1,61 +1,46 @@
+ import { pushToDebugLog } from 'services/debugLog'
+ 
+-// the null and declare is due to https://github.com/microsoft/TypeScript/issues/14877#issuecomment-493729050
+-export default null
+-declare let self: ServiceWorkerGlobalScope
+-
+-async function hasOffscreenDocument(path: string) {
+-  if ('getContexts' in chrome.runtime) {
++// Serialize the lookup as well as creation. A rejected or stalled API call
++// must not poison future attempts or prevent the background store from loading.
++let creating: Promise<boolean> | undefined
++
++export function setupOffscreenDocument(): Promise<boolean> {
++  if (creating) return creating
++  const path = 'offscreenHub.html'
++  const deadline = new AbortController()
++  const timeout = setTimeout(() => deadline.abort(), 3000)
++  async function ensureHub() {
+     const contexts = await chrome.runtime.getContexts({
+       contextTypes: [chrome.runtime.ContextType.OFFSCREEN_DOCUMENT],
+       documentUrls: [chrome.runtime.getURL(path)],
+     })
+-    return Boolean(contexts.length)
+-  } else {
+-    // self.clients is only accessible in the service worker
+-    const matchedClients = await self.clients.matchAll()
+-    return matchedClients.some(client => {
+-      return client.url.includes(chrome.runtime.id)
+-    })
++    if (!contexts.length && !deadline.signal.aborted) {
++      await chrome.offscreen.createDocument({
++        url: path,
++        reasons: [chrome.offscreen.Reason.IFRAME_SCRIPTING, chrome.offscreen.Reason.WORKERS],
++        justification: 'Migrate settings, apply filtering and run the proxy authentication worker',
++      })
++    }
++    return true
+   }
+-}
+-
+-// A global promise to avoid concurrency issues
+-let creating: Promise<void> | null
+-
+-async function setupOffscreenDocument(
+-  path: string,
+-  reasons: chrome.offscreen.Reason[],
+-): Promise<void> {
+-  const offscreenDocumentExists = await hasOffscreenDocument(path)
+-
+-  if (offscreenDocumentExists) {
+-    await pushToDebugLog({
+-      level: 'INFO',
+-      message: `Offscreen document already exists.`,
+-      tag: 'background',
++  const expired = new Promise<boolean>(resolve => {
++    deadline.signal.onabort = () => resolve(false)
++  })
++  creating = Promise.race([ensureHub(), expired])
++    .catch(() => false)
++    .then(ready => {
++      if (!ready) {
++        void pushToDebugLog({
++          tag: 'background',
++          level: 'ERROR',
++          message: deadline.signal.aborted ? 'Offscreen setup timed out' : 'Offscreen setup failed',
++        })
++      }
++      return ready
+     })
+-    return
+-  }
+-
+-  // create offscreen document
+-  if (creating) {
+-    await creating
+-  } else {
+-    creating = chrome.offscreen.createDocument({
+-      url: path,
+-      reasons,
+-      justification: 'To migrate settings',
++    .finally(() => {
++      clearTimeout(timeout)
++      creating = undefined
+     })
+-    await creating
+-    creating = null
+-  }
+-
+-  await pushToDebugLog({
+-    level: 'INFO',
+-    message: `Setup offscreen document with path ${path}`,
+-    tag: 'background',
+-  })
++  return creating
+ }
+-
+-export { setupOffscreenDocument }
 diff --git a/src/services/offscreenActions/offscreenHub.ts b/src/services/offscreenActions/offscreenHub.ts
-index 4ab54b8..ffd0fe6 100644
+index 4ab54b8..622900b 100644
 --- a/src/services/offscreenActions/offscreenHub.ts
 +++ b/src/services/offscreenActions/offscreenHub.ts
-@@ -12,113 +12,83 @@ chrome.runtime.onMessage.addListener(handleMessages)
+@@ -10,115 +10,94 @@ import { sendFilteringModeMessagesToUblock } from './migrateAllowlist/migrateAll
  
- const worker = new Worker('./checkIp.worker.js')
+ chrome.runtime.onMessage.addListener(handleMessages)
  
+-const worker = new Worker('./checkIp.worker.js')
+-
 -async function sendMessageToWorker(worker: Worker, message: string) {
 -  return new Promise((resolve, reject) => {
 -    function handleMessage(event: MessageEvent<string>) {
-+// Concurrent IP checks ask the same worker for the same probe.
+-      resolve(event.data)
+-      worker.removeEventListener('message', handleMessage)
++// Each batch owns its worker. A stalled or dead worker cannot answer a later
++// probe, and no idle worker or message listener survives a completed batch.
 +let pendingProbe: Promise<unknown> | undefined
 +function probeIp(): Promise<unknown> {
 +  if (pendingProbe) return pendingProbe
-+  pendingProbe = new Promise((resolve, reject) => {
-+    function cleanup() {
++  pendingProbe = new Promise(resolve => {
++    const worker = new Worker('./checkIp.worker.js')
++    let finished = false
++    const timer = setTimeout(() => finish({ status: 'worker-timeout' }), 3500)
++
++    function finish(result: unknown) {
++      if (finished) return
++      finished = true
++      clearTimeout(timer)
 +      worker.removeEventListener('message', onMessage)
 +      worker.removeEventListener('error', onError)
-+    }
-+    function onMessage(event: MessageEvent) {
-+      cleanup()
-       resolve(event.data)
--      worker.removeEventListener('message', handleMessage)
++      worker.removeEventListener('messageerror', onError)
++      worker.terminate()
++      resolve(result)
      }
 -
 -    function handleError(error: ErrorEvent) {
 -      reject(error)
 -      worker.removeEventListener('error', handleError)
-+    function onError(event: ErrorEvent) {
-+      cleanup()
-+      reject(new Error(event.message || 'IP probe worker failed'))
++    function onMessage(event: MessageEvent) {
++      finish(event.data)
++    }
++    function onError() {
++      finish({ status: 'worker' })
++    }
++    worker.addEventListener('message', onMessage)
++    worker.addEventListener('error', onError)
++    worker.addEventListener('messageerror', onError)
++    try {
++      worker.postMessage('nossl_call')
++    } catch {
++      onError()
      }
 -
 -    worker.addEventListener('message', handleMessage)
 -    worker.addEventListener('error', handleError)
 -
 -    worker.postMessage(message)
-+    worker.addEventListener('message', onMessage)
-+    worker.addEventListener('error', onError)
-+    try {
-+      worker.postMessage('nossl_call')
-+    } catch (err) {
-+      cleanup()
-+      reject(err)
-+    }
-+  }).finally(() => {
-+    pendingProbe = undefined
    })
++    .catch(() => ({ status: 'worker' }))
++    .finally(() => {
++      pendingProbe = undefined
++    })
 +  return pendingProbe
  }
  
@@ -146,7 +370,7 @@ index 4ab54b8..ffd0fe6 100644
 -      // send message to worker and wait for it
 -      sendMessageToWorker(worker, 'nossl_call').then(res => sendResponse({ res }))
 -
-+      task = probeIp().then(res => ({ res }))
++      task = probeIp()
        break
 -
      default:
@@ -161,4 +385,144 @@ index 4ab54b8..ffd0fe6 100644
 +  })
    return true
  }
+ 
+diff --git a/src/services/proxyAuth/checkIp.ts b/src/services/proxyAuth/checkIp.ts
+index 6b04c43..884abda 100644
+--- a/src/services/proxyAuth/checkIp.ts
++++ b/src/services/proxyAuth/checkIp.ts
+@@ -1,4 +1,5 @@
+-import { LogItemResponse, Message } from 'api/types'
++import type { Message } from 'api/types'
++import { setupOffscreenDocument } from 'services/offscreenActions/offscreenController'
+ import { fetchDoh } from 'api/doh'
+ import { pushToDebugLog } from 'services/debugLog'
+ import { ENVS } from 'utils/constants'
+@@ -12,8 +13,68 @@ export const NO_IP = '---.---.---.---'
+ export const CHECKIP_BACKUP_DOMAIN = 'cdn8088.com'
+ 
+ const CHECKIP_TIMEOUT_MS = 3000
+-const IPV4 = /^(\d{1,3}\.){3}\d{1,3}$/
+-const IPV6 = /^[0-9a-fA-F]{0,4}(:[0-9a-fA-F]{0,4}){2,7}$/
++
++function isAddress(ip: string): boolean {
++  if (/^(\d{1,3}\.){3}\d{1,3}$/.test(ip)) {
++    return ip.split('.').every(part => Number(part) <= 255 && String(Number(part)) === part)
++  }
++  if (!ip.includes(':') || !/^[0-9a-f:.]+$/i.test(ip)) return false
++  try {
++    // Use the browser's IPv6 parser, including compressed addresses.
++    return Boolean(new URL(`https://[${ip}]/`).hostname)
++  } catch {
++    return false
++  }
++}
++
++// The worker request can elicit a 407. It never verifies the exit address.
++// Share only this step, never a check-IP result across route changes.
++let pending: Promise<void> | undefined
++function warmUpProxy(): Promise<void> {
++  if (pending) return pending
++  // Other extension listeners can leave sendMessage resolved with undefined
++  // when the document is gone. Check once before sending, never replay a 407.
++  async function request() {
++    if (!(await setupOffscreenDocument())) return 'setup'
++    const result = await chrome.runtime.sendMessage<Message, { status: string }>({
++      target: 'offscreen',
++      type: 'fireNoSSLRequest',
++    })
++    return result?.status
++  }
++  let timer: ReturnType<typeof setTimeout>
++  const timeout = new Promise<string>(resolve => {
++    timer = setTimeout(() => resolve('message-timeout'), 4000)
++  })
++
++  pending = Promise.race([request(), timeout])
++    .catch(() => 'port')
++    .then(status => {
++      if (status === 'ok') return
++      const known = [
++        'network',
++        'http',
++        'timeout',
++        'aborted',
++        'worker',
++        'worker-timeout',
++        'port',
++        'setup',
++        'message-timeout',
++      ]
++      const reason = status && known.includes(status) ? status : 'invalid-response'
++      void pushToDebugLog({
++        tag: 'background',
++        level: 'WARN',
++        message: `Proxy authentication probe: ${reason}. Continuing with IP check.`,
++      })
++    })
++    .finally(() => {
++      clearTimeout(timer)
++      pending = undefined
++    })
++  return pending
++}
+ 
+ // Tried in this order on every check. Not tied to state.workingApi.
+ const domains: Array<() => Promise<string>> = [
+@@ -22,21 +83,19 @@ const domains: Array<() => Promise<string>> = [
+   () => withTimeout(fetchDoh),
+ ]
+ 
+-export default async function checkIp(): Promise<string> {
+-  const result = await chrome.runtime.sendMessage<Message, LogItemResponse>({
+-    target: 'offscreen',
+-    type: 'fireNoSSLRequest',
+-  })
+-
+-  await pushToDebugLog({
+-    message: 'Receieved message from offscreen document checkIpOffscreen.html, closing now',
+-    data: result,
+-  })
++export default async function checkIp({
++  direct = false,
++  isCurrent = () => true,
++}: { direct?: boolean; isCurrent?: () => boolean } = {}): Promise<string> {
++  if (!direct) await warmUpProxy()
+ 
+   for (const getDomain of domains) {
++    if (!isCurrent()) return NO_IP
+     try {
+       const domain = await getDomain()
+-      return await withTimeout(signal => fetchIp(domain, signal))
++      if (!isCurrent()) return NO_IP
++      const ip = await withTimeout(signal => fetchIp(domain, signal))
++      return isCurrent() ? ip : NO_IP
+     } catch (err) {
+       pushToDebugLog({
+         message: `Check IP attempt failed: ${getErrorMessage(err)}`,
+@@ -50,11 +109,11 @@ export default async function checkIp(): Promise<string> {
+ }
+ 
+ async function fetchIp(domain: string, signal: AbortSignal): Promise<string> {
+-  const res = await fetch(`https://checkip.${domain}`, { signal })
++  const res = await fetch(`https://checkip.${domain}`, { signal, cache: 'no-store' })
+   if (!res.ok) throw Error(`checkip.${domain} returned HTTP ${res.status}`)
+ 
+   const ip = (await res.text()).trim()
+-  if (!IPV4.test(ip) && !IPV6.test(ip)) {
++  if (!isAddress(ip)) {
+     throw Error(`checkip.${domain} did not return an IP address`)
+   }
+ 
+diff --git a/src/state/webExtAdapter.ts b/src/state/webExtAdapter.ts
+index 3ca7fb7..4b57c25 100644
+--- a/src/state/webExtAdapter.ts
++++ b/src/state/webExtAdapter.ts
+@@ -55,7 +55,7 @@ export async function initializeWrappedStore(store: StoreType): Promise<StoreTyp
+    */
+   // await browserApi.clearStateInStorage()
+ 
+-  await setupOffscreenDocument('offscreenHub.html', [chrome.offscreen.Reason.IFRAME_SCRIPTING])
++  await setupOffscreenDocument()
+ 
+   registerScript(webshareNoOpScriptId, ['webshareNoOpContentScript.bundle.js'])
  

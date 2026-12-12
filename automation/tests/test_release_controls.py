@@ -14,7 +14,7 @@ import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from common import patch_digest, relevant_fingerprint, version_ok
-from detect import choose, released_patch_digest, select_official_candidate
+from detect import choose, released_patch_digest, select_official_candidate, stable_manifest
 from locations import check_fresh, sanitize
 from artifacts import benchmark_results, check_runtime_config, policy_check, safe_name, source_file, validate_zip
 from prepare import finish_equivalent
@@ -51,17 +51,30 @@ class DetectionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             select_official_candidate(public, '4.3.1', [{'name': 'v4.4.0', 'commit': {'sha': public}}])
 
+    def test_numeric_version_cannot_hide_a_preview(self):
+        manifest = {'version': '4.3.9', 'version_name': '4.3.9-beta'}
+        self.assertFalse(stable_manifest(manifest, '4.3.9'))
+        self.assertTrue(stable_manifest({'version': '4.3.1'}, '4.3.1'))
+        tags = [{'name': '4.3.9', 'commit': {'sha': 'b' * 40}}]
+        with patch('detect.file_json', return_value=manifest):
+            with self.assertRaisesRegex(ValueError, 'manifest'):
+                select_official_candidate('a' * 40, '4.3.1', tags)
+
     def test_completed_release_is_idempotent_and_changes_increment_revision(self):
         sha = 'a' * 40
         meta = {'version': '4.3.1', 'upstream_sha': sha, 'source_fingerprint': 'old', 'patch_digest': 'patch'}
-        assets = [{'name': n, 'size': 1, 'state': 'uploaded'} for n in ('windscribe-community.zip', 'SHA256SUMS', 'CHANGELOG.md', 'BUILD-INFO.json')]
-        release = {'tag_name': 'v4.3.1-wsfix.2', 'draft': False, 'body': '<!-- WSFIX-METADATA ' + json.dumps(meta) + ' -->', 'assets': assets, 'html_url': 'https://example.test/release'}
+        assets = [{'name': n, 'size': 1, 'state': 'uploaded', 'digest': 'sha256:' + 'a' * 64} for n in ('windscribe-community.zip', 'SHA256SUMS', 'CHANGELOG.md', 'BUILD-INFO.json')]
+        release = {'tag_name': 'v4.3.1-wsfix.2', 'draft': False, 'prerelease': True, 'body': '<!-- WSFIX-METADATA ' + json.dumps(meta) + ' -->', 'assets': assets, 'html_url': 'https://example.test/release'}
         result = choose([release], [release['tag_name']], '4.3.1', 'old', 'patch')
         self.assertEqual(result['should_build'], 'false')
         self.assertEqual(result['previous_sha'], sha)
         self.assertEqual(choose([release], [release['tag_name']], '4.3.1', 'new', 'patch')['tag'], 'v4.3.1-wsfix.3')
         self.assertEqual(choose([release], [], '4.3.1', 'old', 'patch')['should_build'], 'true')
         self.assertEqual(choose([release], [release['tag_name']], '4.3.1', 'old', 'new-patch')['should_build'], 'true')
+        for invalid in (assets[:-1], assets + assets[:1], [dict(assets[0], digest=None), *assets[1:]]):
+            choice = choose([dict(release, assets=invalid)], [release['tag_name']], '4.3.1', 'old', 'patch')
+            self.assertEqual(choice['should_build'], 'true')
+            self.assertEqual(choice['tag'], 'v4.3.1-wsfix.3')
         release['draft'] = True
         self.assertEqual(choose([release], [release['tag_name']], '4.3.1', 'old', 'patch')['should_build'], 'true')
         self.assertEqual(choose([], ['v4.3.1-wsfix.4'], '4.3.1', 'new', 'patch')['tag'], 'v4.3.1-wsfix.5')

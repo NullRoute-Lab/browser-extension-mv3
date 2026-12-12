@@ -1,0 +1,42 @@
+diff --git a/src/api/sendRequest.ts b/src/api/sendRequest.ts
+index 4ca8c90..156281d 100644
+--- a/src/api/sendRequest.ts
++++ b/src/api/sendRequest.ts
+@@ -12,18 +12,18 @@ const fetchWithTimeout = async (
+   headers?: HeadersInit,
+ ) => {
+   const controller = new AbortController()
+-  const timeoutId = setTimeout(() => controller.abort(), 3000)
+   const params = {
+     method,
+     signal: controller.signal,
+     ...(headers && { headers }),
+     ...(body && { body: body instanceof FormData ? body : JSON.stringify(body) }),
+   }
+-  const response = await fetch(url, params)
+-
+-  clearTimeout(timeoutId)
+-
+-  return response
++  const timeoutId = setTimeout(() => controller.abort(), 3000)
++  try {
++    return await fetch(url, params)
++  } finally {
++    clearTimeout(timeoutId)
++  }
+ }
+ 
+ const fetchApi = async (
+diff --git a/src/services/shortcuts/keyboardCommandHandler.ts b/src/services/shortcuts/keyboardCommandHandler.ts
+index 91c5a97..7833eaa 100644
+--- a/src/services/shortcuts/keyboardCommandHandler.ts
++++ b/src/services/shortcuts/keyboardCommandHandler.ts
+@@ -4,7 +4,7 @@ import { setOpenedByShortcut } from 'state/slices/openedByShortcut'
+ import { setStatus } from 'state/slices/proxy'
+ import { setView } from 'state/slices/view'
+ import { StoreType } from 'state/store'
+-import { throttle } from 'lodash'
++import throttle from 'lodash.throttle'
+ import { connect, disconnect, connectToAutopilot } from 'services/proxyConfig'
+ import { SHORTCUT_COMMAND_THROTTLE_MS } from 'utils/constants'
+ 

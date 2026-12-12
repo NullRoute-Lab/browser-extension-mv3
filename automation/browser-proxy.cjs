@@ -27,7 +27,28 @@ async function listen(server) {
 }
 
 async function checkProxy(browser, popup, tls, retry) {
-  const origin = https.createServer(tls, (_req, res) => res.end('192.0.2.1'))
+  let phase
+  let address
+  const requests = []
+  const origin = https.createServer(tls, (req, res) => {
+    const host = req.headers.host
+    if (host === 'nosslscribe.com') {
+      requests.push('probe')
+      if (phase === 'first') return // Leave headers pending until the worker aborts.
+      if (phase === 'second') return req.socket.destroy()
+      return res.end('not an IP address')
+    }
+    if (host === 'checkip.windscribe.com') {
+      requests.push('primary')
+      if (phase === 'second') return res.writeHead(503).end()
+      return res.end(address)
+    }
+    if (host === 'checkip.cdn8088.com') {
+      requests.push('backup')
+      return res.end(address)
+    }
+    res.writeHead(404).end()
+  })
   const servers = [origin]
   const sockets = new Set()
   const originPort = await listen(origin)
@@ -47,7 +68,19 @@ async function checkProxy(browser, popup, tls, retry) {
     await dispatch('serverCredentials/setServerCredentials', {
       username: Buffer.from('fixture').toString('base64'), password: Buffer.from('loopback').toString('base64'),
     })
-    for (const route of ['first', 'second']) {
+    await dispatch('allowlist/addDomains', [{
+      domain: 'direct-fixture.test', allowDirectConnections: true, includeAllSubdomains: true,
+    }])
+    const disconnect = async () => {
+      await popup.evaluate(() => chrome.runtime.sendMessage({ what: 'disconnectProxy' }))
+      await retry(() => popup.evaluate(async () => (await chrome.proxy.settings.get({})).value.mode === 'direct'), 'proxy disconnect')
+    }
+    // A discarded offscreen document must be recreated on demand.
+    await popup.evaluate(() => chrome.offscreen.closeDocument())
+    for (const route of ['first', 'second', 'reconnect']) {
+      phase = route
+      address = { first: '192.0.2.1', second: '192.0.2.2', reconnect: '192.0.2.3' }[route]
+      requests.length = 0
       const proxy = https.createServer(tls, (req, res) => {
         if (req.headers['proxy-authorization'] !== credentials) {
           res.writeHead(407, { 'Proxy-Authenticate': 'Basic realm="fixture"' }).end()
@@ -84,16 +117,24 @@ async function checkProxy(browser, popup, tls, retry) {
         const setting = (await chrome.proxy.settings.get({})).value
         return setting.mode === 'pac_script' && setting.pacScript.data.includes('HTTPS 127.0.0.1:' + port + ';')
       }, port), 'extension PAC for ' + route)
-      await retry(() => popup.evaluate(async () => {
+      await retry(() => popup.evaluate(async expected => {
         const state = await chrome.runtime.sendMessage({ type: 'chromex.fetch_state', portName: 'WS_BROWSER_EXTENSION_STORE' })
-        return state.payload.proxy.status === 'on'
-      }), 'connected fixture proxy')
+        return state.payload.proxy.status === 'on' && state.payload.proxy.currentIp === expected
+      }, address), 'verified fixture proxy ' + route, 15000)
+      assert.deepEqual(requests, route === 'second' ? ['probe', 'primary', 'backup'] : ['probe', 'primary'])
       await page.goto('http://runtime-route.test/' + route)
       assert.equal(await page.evaluate(() => document.body.innerText.trim()), route)
       await retry(() => authenticatedTunnels > 0, 'authenticated CONNECT through ' + route)
+      if (route === 'first') {
+        // Only a proxied HTTP request can return the synthetic route name.
+        // Direct names cannot resolve in this offline profile.
+        for (const host of ['direct-fixture.test', 'sub.direct-fixture.test']) {
+          await assert.rejects(page.goto('http://' + host + '/'), /ERR_NAME_NOT_RESOLVED|ERR_INTERNET_DISCONNECTED/)
+        }
+      }
+      if (route === 'second') await disconnect()
     }
-    await popup.evaluate(() => chrome.runtime.sendMessage({ what: 'disconnectProxy' }))
-    await retry(() => popup.evaluate(async () => (await chrome.proxy.settings.get({})).value.mode === 'direct'), 'proxy disconnect')
+    await disconnect()
   } finally {
     await page.close()
     for (const socket of sockets) socket.destroy()

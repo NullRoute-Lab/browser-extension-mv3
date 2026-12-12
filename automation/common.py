@@ -12,8 +12,9 @@ PERFORMANCE_COMMIT = '7d3beadc3ae7414f93b0f477c1b408e770899216'
 BUILD_SUPPORT_COMMIT = 'a2daa80828401da49192f72ff9a00e1817c5b75c'
 UBO_COMMIT = '7ec4565b320a19b19583ce03ab1a26f493dee52f'
 PATCHES = ('patch-performance.diff', 'patch-build-locations.diff', 'patch-security-lock.diff')
-RUNTIME_OVERLAYS = ('patch-worker-hydration.diff', 'patch-redux-initial-state.diff',
-                    'patch-offscreen-response.diff', 'patch-ubo-fetch-abort.diff', 'ubo_fetch.py')
+SOURCE_OVERLAYS = ('patch-worker-hydration.diff', 'patch-offscreen-response.diff', 'patch-proxy-auth.diff',
+                   'patch-runtime-efficiency.diff')
+RUNTIME_OVERLAYS = (*SOURCE_OVERLAYS, 'patch-redux-initial-state.diff', 'patch-ubo-fetch-abort.diff', 'ubo_fetch.py')
 # Bump for a change to the produced extension outside the hashed overlays,
 # e.g. a new compiler image, webpack environment or metadata transformation.
 BUILD_RECIPE_REVISION = 1

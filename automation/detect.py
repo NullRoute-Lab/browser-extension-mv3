@@ -90,10 +90,14 @@ def choose(releases, tags, version, fingerprint, patches):
         if match:
             max_rev = max(max_rev, int(match.group(1)))
         meta = release_metadata(release.get('body', ''))
-        assets = {asset.get('name') for asset in release.get('assets', [])
-                  if asset.get('size', 0) > 0 and asset.get('state') == 'uploaded'}
-        complete = not release.get('draft', False) and {'windscribe-community.zip', 'SHA256SUMS', 'CHANGELOG.md', 'BUILD-INFO.json'} <= assets
-        if complete and meta and is_sha(meta.get('upstream_sha', '')) and not previous:
+        assets = release.get('assets', [])
+        expected = {'windscribe-community.zip', 'SHA256SUMS', 'CHANGELOG.md', 'BUILD-INFO.json'}
+        complete = (release.get('draft') is False and release.get('prerelease') is True
+                    and len(assets) == len(expected) and {a.get('name') for a in assets} == expected
+                    and all(a.get('size', 0) > 0 and a.get('state') == 'uploaded'
+                            and re.fullmatch(r'sha256:[a-f0-9]{64}', a.get('digest') or '') for a in assets)
+                    and meta and is_sha(meta.get('upstream_sha', '')))
+        if complete and not previous:
             previous = meta['upstream_sha']
         tag = release.get('tag_name', '')
         if (match and tag in tags and complete and meta and meta.get('version') == version
@@ -107,6 +111,12 @@ def choose(releases, tags, version, fingerprint, patches):
 def version_key(value):
     parts = [int(x) for x in value.split('.')]
     return tuple(parts + [0] * (4 - len(parts)))
+
+
+def stable_manifest(manifest, version):
+    # A store-only rollout or a numeric manifest with a beta display name
+    # cannot qualify as a release of stable public source.
+    return manifest.get('version') == version and manifest.get('version_name', version) == version
 
 
 def select_official_candidate(public_sha, public_version, tags):
@@ -128,7 +138,7 @@ def select_official_candidate(public_sha, public_version, tags):
             continue
         package = file_json('package.json', sha)
         manifest = file_json('src/manifest.json', sha)
-        if package.get('version') != version or manifest.get('version') != version:
+        if package.get('version') != version or not stable_manifest(manifest, version):
             raise ValueError('official numeric tag disagrees with its package/manifest: ' + name)
         status = api(f'/repos/{OFFICIAL}/compare/{selected_sha}...{sha}').get('status')
         if status in ('ahead', 'identical'):
@@ -157,7 +167,7 @@ def main():
     tags = pages('/repos/' + OFFICIAL + '/tags')
     pkg, manifest = file_json('package.json', head), file_json('src/manifest.json', head)
     version = pkg.get('version')
-    if not version_ok(version) or manifest.get('version') != version:
+    if not version_ok(version) or not stable_manifest(manifest, version):
         raise ValueError('official package/manifest versions are invalid or disagree')
     head, version, selected_ref = select_official_candidate(head, version, tags)
     tree = api(f'/repos/{OFFICIAL}/git/trees/{head}?recursive=1')

@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
-from common import BASE, PATCHES, ROOT, UBO_COMMIT, is_sha
+from common import BASE, PATCHES, ROOT, SOURCE_OVERLAYS, UBO_COMMIT, is_sha
 from ubo_fetch import rebuild_fetch_scriptlets
 
 
@@ -60,6 +60,7 @@ REVIEWED_PATHS = (
 # Git tree objects from the reviewed performance commit. If the upstream PR
 # lands verbatim, its build hooks and dependency patch need no second review.
 PERFORMANCE_TREES = {
+    'yarn.lock': '4ab4f372188450eb3159dc0d623ded24a462ec05',
     'scripts': 'ec40b1fb7456ba277ab98e9f89c21695f3ed32ae',
     'patches': '0c91e5b1d965ee8643f5ce5d9d9464be249c1669',
 }
@@ -90,7 +91,12 @@ def check_reviewed_source(source):
     candidate = json.loads((source / 'package.json').read_text())
     if candidate.get('scripts') not in (baseline['scripts'], {**baseline['scripts'], **PERFORMANCE_SCRIPTS}):
         raise ValueError('upstream package scripts changed; review build integration')
-    for key in ('workspaces', 'packageManager', 'installConfig'):
+    deps = baseline.get('dependencies', {})
+    pinned = {**deps, '@eduardoac-skimlinks/webext-redux': '3.0.1-release-candidate'}
+    if candidate.get('dependencies', {}) not in (deps, pinned):
+        raise ValueError('upstream dependencies changed; review the security lock')
+    for key in ('workspaces', 'packageManager', 'installConfig', 'devDependencies',
+                'optionalDependencies', 'peerDependencies', 'resolutions'):
         if candidate.get(key) != baseline.get(key):
             raise ValueError('upstream package manager configuration changed: ' + key)
 
@@ -122,9 +128,9 @@ def prepare(source, sha):
         # A trusted behavioral probe will determine if a new upstream dependency
         # already supplies equivalent messaging; failure prevents a build.
         mode = 'equivalent-probe'
-    for patch in ('patch-worker-hydration.diff', 'patch-offscreen-response.diff'):
+    for patch in SOURCE_OVERLAYS:
         if apply_or_already(source, ROOT / patch) == 'incompatible':
-            raise ValueError(f'{patch} is incompatible; review runtime messaging')
+            raise ValueError(f'{patch} is incompatible; review the runtime overlay')
     ci = source / '.community-ci'
     if ci.exists() or ci.is_symlink():
         raise ValueError('candidate uses the reserved community CI path')

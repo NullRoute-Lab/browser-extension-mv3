@@ -42,7 +42,7 @@ class CandidatePolicyTests(unittest.TestCase):
 
     def test_review_sensitive_changes(self):
         base = self.git('rev-parse', 'HEAD')
-        for filename in ('.yarnrc', 'src/api/endpoints.ts', 'src/pages/background/main.ts',
+        for filename in ('yarn.lock', '.yarnrc', 'src/api/endpoints.ts', 'src/pages/background/main.ts',
                          'src/services/proxyConfig/proxyConfig.ts', 'src/state/hooks.ts',
                          'webpack.config.js', 'scripts/build.js'):
             with self.subTest(filename=filename):
@@ -58,6 +58,13 @@ class CandidatePolicyTests(unittest.TestCase):
         self.package.write_text(json.dumps({'scripts': {'build': 'node build.js', 'prebuild': 'new-hook'}}))
         self.commit()
         with self.assertRaisesRegex(ValueError, 'package scripts'):
+            check_reviewed_source(self.repo)
+
+    def test_unreviewed_dependency_changes_stop_build(self):
+        package = json.loads(self.package.read_text())
+        self.package.write_text(json.dumps({**package, 'dependencies': {'new-module': '1.0.0'}}))
+        self.commit()
+        with self.assertRaisesRegex(ValueError, 'security lock'):
             check_reviewed_source(self.repo)
 
     def test_symlink_after_equivalence_probe_is_rejected(self):
